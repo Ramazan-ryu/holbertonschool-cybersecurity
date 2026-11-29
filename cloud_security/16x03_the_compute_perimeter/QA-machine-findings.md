@@ -1,37 +1,37 @@
-# QA-рапорт: блокеры 16x03 Compute Perimeter
+# QA Report: 16x03 Compute Perimeter Lab Blockers
 
-**Дата проверки:** 29.11.2026
+**Test date:** 2026-11-29
 
-**Итог:** два подтверждённых блокера машины мешают получить и отправить часть требуемых доказательств.
+**Summary:** Two confirmed machine issues prevent collecting and submitting some required evidence.
 
-## 1. Lambda API отклоняет запросы
+## 1. Lambda API requests fail
 
-**Проблема:** запросы `ListFunctions` и `GetFunctionConfiguration` возвращают `403 SignatureDoesNotMatch`. Поля конфигурации Lambda не приходят.
+**Problem:** `ListFunctions` and `GetFunctionConfiguration` return `403 SignatureDoesNotMatch`. No Lambda configuration data is returned.
 
-**Что мы проверили:**
+**What we tried:**
 
-- Повторили запросы через AWS CLI (версия 2.31.35), профиль `default` и регион `eu-west-1`.
-- Повторили вызовы с удалёнными переменными AWS credentials и через boto3.
-- Проверили неподписанный запрос: он возвращает `MissingAuthenticationToken`.
-- Для контроля вызвали STS и S3 через тот же endpoint: они отвечают успешно.
+- Retried with AWS CLI 2.31.35, the `default` profile, and region `eu-west-1`.
+- Retried with exported AWS credential variables removed and through boto3.
+- Tried an unsigned request; it returned `MissingAuthenticationToken`.
+- Tested STS and S3 through the same endpoint; both responded successfully.
 
-**Чем мешает:** нельзя подтвердить наличие credentials в конфигурации функции, проверить их действительность, установить identity и протестировать доступ. Поэтому чекер, требующий доказать их фактический reach, не может получить нужное доказательство в текущем состоянии машины. `FALSE` по этому критерию само по себе не доказывает баг чекера.
+**Impact:** We cannot verify whether the function configuration contains credentials, validate them, identify their principal, or test their access. A checker requiring demonstrated credential reach cannot receive the required evidence while the machine is in this state. The `FALSE` result alone does not prove a checker bug.
 
-**Как исправить:** исправить обработку AWS-подписи для Lambda в локальном endpoint и проверить, что `ListFunctions` и `GetFunctionConfiguration` возвращают данные с профилем `default`.
+**Fix:** Correct Lambda request-signature handling in the local endpoint, then verify that `ListFunctions` and `GetFunctionConfiguration` return data using the `default` profile.
 
-## 2. Не запускается экспорт доказательств
+## 2. Evidence exporter will not start
 
-**Проблема:** `latchkey-export` завершается с `bad interpreter: Permission denied`.
+**Problem:** `latchkey-export` exits with `bad interpreter: Permission denied`.
 
-**Что мы проверили:** изучили launcher и выполнили `namei -l /opt/ashford/venv/bin/python`. Каталог `/opt/ashford` недоступен для прохода пользователю `latchkey` (`drwxr-x--- root ashford-svc`).
+**What we tried:** Inspected the launcher and ran `namei -l /opt/ashford/venv/bin/python`. The `latchkey` user cannot traverse `/opt/ashford` (`drwxr-x--- root ashford-svc`).
 
-**Чем мешает:** нельзя сформировать пакет доказательств штатной командой.
+**Impact:** The documented command cannot generate the evidence bundle.
 
-**Как исправить:** дать пользователю доступ к интерпретатору и родительским каталогам либо перенастроить launcher на доступный Python.
+**Fix:** Grant the lab user access to the interpreter and its parent directories, or point the launcher to a Python interpreter the user can access.
 
-## Прочие попытки и выводы
+## Other attempts and findings
 
-- Профили `inst` и `fn` сначала не имели endpoint и региона: часть вызовов уходила на публичные AWS endpoints и завершалась сетевыми ошибками. Добавили `http://127.0.0.1:4566` и `eu-west-1`; AssumeRole и read-only проверки роли после этого сработали. Это была ошибка настройки профиля, а не отдельный дефект машины.
-- Проверили SSRF-маршрут к IMDS и режимы metadata strong/weak. После тестов выполнили `sudo marlowe-reset`; машина сообщила, что состояние восстановлено и активность очищена.
-- Временные credentials попали в переписку. Их значения здесь не приводятся; файлы с credentials удалены, поля профилей `inst` и `fn` перезаписаны заглушкой `CLEARED`.
-- Проверки 230586–230588 нужно запускать отдельно после исправления блокеров. В переданных результатах нет их отдельных свежих вердиктов, поэтому баг чекера по ним пока не подтверждён.
+- The `inst` and `fn` profiles initially lacked the lab endpoint and region, so some requests went to public AWS endpoints and failed. After setting endpoint `http://127.0.0.1:4566` and region `eu-west-1`, AssumeRole and read-only role checks succeeded. This was a profile configuration issue, not a separate machine defect.
+- Tested the SSRF path to IMDS and the strong/weak metadata modes. After testing, ran `sudo marlowe-reset`; the machine reported that the estate was restored and activity cleared.
+- Temporary credentials were exposed in the conversation. Their values are omitted here; credential files were deleted, and the `inst` and `fn` profile fields were overwritten with the placeholder `CLEARED`.
+- Checks 230586–230588 should be run separately after the machine blockers are fixed. The evidence provided does not include fresh individual verdicts for them, so no checker defect is confirmed.
