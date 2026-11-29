@@ -8,8 +8,8 @@ The bucket-policy `Deny` is immediate, resource-scoped containment. It blocks th
 
 ## Choice and cost
 
-- **Bucket-policy deny (selected):** one bucket update is the fastest immediate cut and removes the wildcard grant. It is limited to this PHI bucket, but the reporting process using this principal can no longer list or read PHI here. The scheduled reporting job is likely affected based on the handover and recurring trail evidence; confirm with its owner before treating this as an acceptable outage. Restoring the prior policy is possible from `evidence/phi-policy-before.json`, but would reopen the wildcard grant.
-- **Credential rotation/revocation:** this removes the exposed credential as a usable secret across every resource it can access. A staged replacement and secret-store update would likely be less disruptive to a valid reporting workload, but the production job configuration and replacement path are absent, so they cannot be verified here. Rotation remains required follow-up for the credential exposure itself.
+- **Bucket-policy deny (selected as immediate containment):** one bucket update was the fastest change available to the security-review identity, and the paired access test shows it blocks the demonstrated PHI read. It is limited to this PHI bucket. It does **not** revoke the exposed credential or remove its KMS permission; it is not full remediation of the credential exposure. The scheduled reporting job is likely affected based on the handover and recurring trail evidence, so the cost may include a reporting interruption until an owner confirms the replacement path. Restoring the prior policy is possible from `evidence/phi-policy-before.json`, but would reopen the wildcard grant.
+- **Credential rotation/revocation:** this is the stronger fix for the exposed secret because it makes the old key unusable across resources. A staged replacement and secret-store update may be less disruptive to the valid reporting workload than a bucket-level Deny, but the deployed job configuration and replacement path are unavailable. This assessment therefore cannot safely verify or document the owner-managed workload change. Rotation remains required follow-up; this report does not claim the credential exposure is fully remediated.
 - **KMS key-policy change:** removing `kms:Decrypt` would stop plaintext recovery but leave the S3 grant and exposed credential in place, and could disrupt other PHI consumers of the key.
 - **BPA-only change:** it is a quick temporary mask, but leaves the wildcard policy stored and does not close the authenticated reporting-principal path. It is not remediation.
 
@@ -28,6 +28,39 @@ The bucket-policy `Deny` is immediate, resource-scoped containment. It blocks th
 - `clinic-sync-listbuckets-after.txt` — the app's `clinic_sync.sync()` call returned `AccessDenied`; no pre-change result was found, so the cause is unresolved.
 - `cloudtrail-listbuckets-search.txt` — no matching `ListBuckets` event for `reporting-role-key` was found in the local CloudTrail archive.
 - `scheduled-reporting-evidence.md` — handover and CloudTrail evidence supporting (but not directly proving) the association between the scheduled reporting job and `reporting-role-key`.
+
+### Applied-change terminal transcript
+
+The operator ran the following commands on the lab workstation. `put-bucket-policy` returned to the shell prompt without an AWS error; the following API read returned the live policy:
+
+```text
+$ aws sts get-caller-identity
+{
+    "UserId": "AIDA0E5FD9A3D980567D8",
+    "Account": "734112396500",
+    "Arn": "arn:aws:iam::734112396500:user/sec-reviewer"
+}
+
+$ aws s3api put-bucket-policy --bucket alderbrook-phi-records-ab7f3a \
+    --policy file://5-remediation/phi-records-policy.json
+# Returned to the prompt without an AWS error.
+
+$ aws s3api get-bucket-policy --bucket alderbrook-phi-records-ab7f3a \
+    --query Policy --output text | jq .
+```
+
+The read-back was the two-statement Deny document shown below. A separate live status query returned:
+
+```text
+$ aws s3api get-bucket-policy-status --bucket alderbrook-phi-records-ab7f3a
+{
+    "PolicyStatus": {
+        "IsPublic": false
+    }
+}
+```
+
+These are direct outputs reported from the operator's lab session; the accompanying evidence copies are selected-field transcriptions, not signed API records.
 
 ### Verbatim policy before/after evidence
 
