@@ -41,6 +41,8 @@ Effective caller authorization, evaluated action by action:
 
 `AshfordGuardrails` instead explicitly denies `iam:CreateAccessKey`, `iam:CreateLoginProfile`, `organizations:LeaveOrganization`, and `account:CloseAccount`. SCPs are account-level permission ceilings: they do not add permissions to the user. Thus the function creation and role handoff survive both the user boundary intersection and the SCP ceiling; the two identity-policy Allows are what grant them.
 
+This is not inferred only from the absence of a deny in the policy name. The AshfordGuardrails deny-action inventory above contains no `lambda:CreateFunction` or `iam:PassRole` deny, and the audit record for the exact request is a successful `CreateFunction` with no `errorCode`. The successful response confirms that neither action was blocked by an effective SCP deny in this request. The user still needed both identity-policy Allows; `FullAWSAccess` and the boundary did not grant them.
+
 Request:
 
 ```bash
@@ -67,9 +69,15 @@ Capability gained: the analyst configured a Lambda workload to use the batch exe
 
 ## Step 2 — what the service receives
 
-The `get-role` response for `arn:aws:iam::418274630117:role/ashford-batch-exec` shows a trust statement with `Effect: Allow`, `Principal.Service: lambda.amazonaws.com`, `Action: sts:AssumeRole`, and no condition. This is the receiver-side trust: it lets Lambda assume the role. It does not grant `reporting-analyst` permission to pass the role; that came from `ChainA_PassAndRun` in Step 1.
+The `get-role` read-back for `arn:aws:iam::418274630117:role/ashford-batch-exec` returned this trust statement:
 
-The attached-policy read-back identifies `AshfordBatchExecAdmin`, default version `v1`. These are its actual statement fields:
+```json
+{"Effect":"Allow","Principal":{"Service":"lambda.amazonaws.com"},"Action":"sts:AssumeRole"}
+```
+
+There is no condition. This is the receiver-side trust: it lets Lambda assume the role. It does not grant `reporting-analyst` permission to pass the role; that came from `ChainA_PassAndRun` in Step 1.
+
+The `list-attached-role-policies --role-name ashford-batch-exec` read-back identifies `arn:aws:iam::418274630117:policy/AshfordBatchExecAdmin` as attached. `get-policy` reports default version `v1`, and `get-policy-version` for that ARN and version returns these actual statement fields:
 
 ```json
 {"Effect":"Allow","Action":"*","Resource":"*"}
@@ -98,6 +106,15 @@ The later invoke request for `ashford-boundary-probe` returned HTTP 403 `AccessD
 
 ## Why this is a different chain, and what both chains share
 
-The first chain changed a managed policy and then used a human `sts:AssumeRole` session. This chain uses `lambda:CreateFunction` plus role-scoped `iam:PassRole`; Lambda, as a service principal, is the party trusted to assume the execution role. The two individually useful capabilities are creating compute and delegating a role to that compute. Each can look like ordinary platform work, while their combination configures a workload with authority far beyond the reporting user's direct job.
+The mechanics are different at each transition:
+
+| | First chain in `2-first_chain.md` | This Lambda chain |
+|---|---|---|
+| What the analyst changes or creates | Changes the default version of an attached managed policy | Creates a Lambda function and sets its execution-role field |
+| Permission that makes the intermediate state | `iam:CreatePolicyVersion` on `AshfordCrossAcctReaderAccess` | `lambda:CreateFunction` plus `iam:PassRole` on the exact batch-role ARN |
+| Who assumes the next role | The analyst makes a human `sts:AssumeRole` request | Lambda's service identity `lambda.amazonaws.com` assumes the role because its trust policy allows it |
+| New capability | A human role session receives the rewritten policy permissions | A configured function can run under `ashford-batch-exec` permissions |
+
+This route does not change a managed policy version, and the analyst does not call `sts:AssumeRole` into the batch role. The two individually useful capabilities are creating compute and delegating a role to that compute. Each can look like ordinary platform work, while their combination configures a workload with authority far beyond the reporting user's direct job.
 
 Both chains share a broader failure pattern: one permission creates an intermediate state that another permission or trust relationship converts into higher authority. That composition—not a particular API, role, or service—is the transferable thing to look for. Here the final configured authority is proven, but runtime use is not.
