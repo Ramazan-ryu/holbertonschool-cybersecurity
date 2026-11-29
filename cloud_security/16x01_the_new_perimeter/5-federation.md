@@ -21,7 +21,7 @@ The trust policy for `arn:aws:iam::418274630117:role/ashford-deploy-pipeline` co
 
 The provider is the registered OIDC provider `token.actions.githubusercontent.example` in account `418274630117`. The action is `sts:AssumeRoleWithWebIdentity`. The only condition operator is `StringEquals`; its only key is the provider's `aud` claim, and its required value is exactly `sts.amazonaws.com`.
 
-The live `get-role` response confirms this trust document and reports `PermissionsBoundary: null` for the role. CloudTrail event `082fe5d1-3cf1-45b2-9dd3-30272aac6f6a` records a successful `AssumeRoleWithWebIdentity` request for this exact role at `2026-11-09T16:15:46Z`, with session name `gha-fcf47e99c7` and no error. In the exported event, `identityProvider`, `principalId`, and `webIdFederationData` are null, so this record confirms that web identity was used but does not reveal the token's `sub`, repository, ref, workflow, or environment claims.
+The live `get-role` response confirms this trust document and reports `PermissionsBoundary: null` for the role. `get-open-id-connect-provider` returns URL `token.actions.githubusercontent.example` and `ClientIDList: ["sts.amazonaws.com"]`, corroborating the registered issuer and audience. CloudTrail event `082fe5d1-3cf1-45b2-9dd3-30272aac6f6a` records a successful `AssumeRoleWithWebIdentity` request for this exact role at `2026-11-09T16:15:46Z`, with session name `gha-fcf47e99c7` and no error. In the exported event, `identityProvider` and `webIdFederationData` are null, so this record confirms that web identity was used but does not reveal the token's `sub`, repository, ref, workflow, or environment claims.
 
 ## Exact admitted external identities
 
