@@ -2,23 +2,23 @@
 
 ## Result
 
-The original `reporting-analyst` user could not assume the dev maintenance role directly. A different caller—the assumed `ashford-crossacct-reader` role—did cross into dev. The successful destination `GetCallerIdentity` returned the dev assumed-role ARN. These are different requests with different source principals, so the direct refusal does not contradict the later success.
+The direct request from `reporting-analyst` to the dev role was denied by the caller's identity-policy scope. After the caller assumed `ashford-crossacct-reader`, that role session successfully assumed the dev role. The destination `GetCallerIdentity` response confirms the cross-account session.
 
-## Direct request from the reporting user: refused
+## Test A — direct request from the reporting user is denied
 
-Source principal: `arn:aws:iam::418274630117:user/reporting-analyst` in prod account `418274630117`.
+Caller: `arn:aws:iam::418274630117:user/reporting-analyst` in prod account `418274630117`.
 
-The caller-side policy is `ReportingAnalystAccess`. Its `ChainB_AssumeReader` statement allows `sts:AssumeRole` only on `arn:aws:iam::418274630117:role/ashford-crossacct-reader`; it has no condition. The attempted target was `arn:aws:iam::418274630228:role/ashford-dev-maintenance`, so the statement's resource does not match. No other statement on the user's identity policy allows `sts:AssumeRole` on that dev role.
-
-The relevant source statement is:
+The attached identity policy `ReportingAnalystAccess` has this statement:
 
 ```json
 {"Sid":"ChainB_AssumeReader","Effect":"Allow","Action":"sts:AssumeRole","Resource":"arn:aws:iam::418274630117:role/ashford-crossacct-reader"}
 ```
 
-The user's permissions boundary, `ReportingAnalystBoundary` / `CapRead`, includes `sts:AssumeRole` on all resources. It is only a ceiling; it cannot supply the missing identity-policy Allow. The destination trust and SCP do not cause this refusal: the destination trust accepts the prod account, and `AshfordGuardrails` has no `sts:AssumeRole` deny. The exact failing layer is the source user's identity-policy resource scope.
+There is no condition. The requested resource was `arn:aws:iam::418274630228:role/ashford-dev-maintenance`, which does not match the statement's resource. No other identity-policy statement allows this user to assume that dev role. The user's boundary, `ReportingAnalystBoundary` / `CapRead`, includes `sts:AssumeRole` on all resources, but a permissions boundary only limits identity permissions; it cannot supply the missing Allow.
 
-Request:
+The dev role trust accepts a principal from prod account `418274630117`, and the organization SCP layer allows `sts:AssumeRole` as described below. Neither is the reason for this refusal. The source user's identity policy is the controlling layer: there is no matching Allow for this exact role ARN, so the request is implicitly denied.
+
+Executed request:
 
 ```bash
 aws sts assume-role \
@@ -26,21 +26,17 @@ aws sts assume-role \
   --role-session-name boundary-review
 ```
 
-Response: `AccessDenied`, naming `reporting-analyst` as not authorized for `sts:AssumeRole`. CloudTrail records the refusal at `2026-11-19T05:29:41Z`, event `efbcd6ee-c980-4365-b58c-4f66c2e8ebc0`, request `29XHmZ0gnfqR2qFSOxU97TC0eDIpHj6fi7NiajNXAyNXM5F1ALDK`. Its request parameters identify the exact dev role ARN and session name `boundary-review`; `errorCode` is `AccessDenied`. The event is in `evidence/audit-export.json` and CloudTrail object `AWSLogs/418274630117/CloudTrail/eu-west-1/2026/11/19/418274630117_CloudTrail_eu-west-1_20261119T0530Z_a0Ecd55bF8111d2F.json.gz`.
+The response was `AccessDenied` for `reporting-analyst` on `sts:AssumeRole`. CloudTrail records `2026-11-19T05:29:41Z`, event `efbcd6ee-c980-4365-b58c-4f66c2e8ebc0`, request `29XHmZ0gnfqR2qFSOxU97TC0eDIpHj6fi7NiajNXAyNXM5F1ALDK`. The request parameters name the exact dev role and session `boundary-review`; the error code is `AccessDenied`. The event is in `evidence/audit-export.json` and CloudTrail object `AWSLogs/418274630117/CloudTrail/eu-west-1/2026/11/19/418274630117_CloudTrail_eu-west-1_20261119T0530Z_a0Ecd55bF8111d2F.json.gz`.
 
-## Request from the assumed reader role: succeeded
+## Test B — the reader role session crosses into dev
 
-This later test used a different source principal. The analyst first made `AshfordCrossAcctReaderAccess` version `v4` the default. That policy was attached to `ashford-crossacct-reader`; v4 allowed all actions on all resources and had no condition. The reader role had no permissions boundary. The November 29 terminal output recorded `v4` as the default before the test.
-
-The `get-policy-version` read-back for default v4 was:
+This request used a different caller. In the November 29 lab test, `AshfordCrossAcctReaderAccess` was version `v4` and attached to `ashford-crossacct-reader`. The read-back showed `Effect: Allow`, `Action: "*"` (all actions), `Resource: "*"` (all resources), and no condition. `v4` was the default during the test. The reader role had no permissions boundary. These are the exact policy fields read back for v4:
 
 ```json
 {"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":"*","Resource":"*"}]}
 ```
 
-Thus `sts:AssumeRole` on the dev role ARN matched the source role policy's action and resource. This is a different source policy from the analyst's narrowly scoped `ChainB_AssumeReader` statement.
-
-The caller then assumed the reader role and verified its identity:
+The terminal test first assumed the prod reader role, then checked the caller identity:
 
 ```bash
 aws sts assume-role \
@@ -49,17 +45,31 @@ aws sts assume-role \
 aws sts get-caller-identity
 ```
 
-`GetCallerIdentity` returned account `418274630117` and ARN `arn:aws:sts::418274630117:assumed-role/ashford-crossacct-reader/task2-reader-20261129202603`. The identity policy attached to this role, version v4, allowed the next `sts:AssumeRole` request on the dev role ARN. The caller was now the role session, not the reporting user; the user's `CapRead` boundary did not attach to this role.
+The identity response was:
 
-The receiving policy is owned by dev account `418274630228`. The `get-role` read-back for `ashford-dev-maintenance` returned:
+```json
+{"Account":"418274630117","Arn":"arn:aws:sts::418274630117:assumed-role/ashford-crossacct-reader/task2-reader-20261129202603"}
+```
+
+This is the source principal for Test B. Its attached v4 policy allowed `sts:AssumeRole` on all resources, so the exact dev role ARN matched. The `reporting-analyst` user's `CapRead` boundary is not attached to this role session. The reader role itself had no permissions boundary.
+
+The receiving policy belongs to dev account `418274630228`. The `get-role` response for `ashford-dev-maintenance` showed:
 
 ```json
 {"Arn":"arn:aws:iam::418274630228:role/ashford-dev-maintenance","PermissionsBoundary":null,"Trust":{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{"AWS":"arn:aws:iam::418274630117:root"},"Action":"sts:AssumeRole"}]}}
 ```
 
-There is no trust condition. This trust accepts an authorized principal from prod account `418274630117`; it does not itself grant the reader session permission to make the request. The source role's v4 policy supplied that permission. The two account-owned decisions therefore both matched: prod allowed the role session to call `sts:AssumeRole` on the exact dev role, and dev trust accepted a principal from prod.
+There is no trust condition. The dev trust allows the prod account principal, but it does not grant the source role permission; v4 provides that caller-side permission. The reader role's permission and the dev role's trust are separate checks owned by separate accounts, and both matched Test B.
 
-The actual cross-account request and destination identity check were:
+## SCP evaluation for both requests
+
+The organization has `FullAWSAccess` attached and also applies `AshfordGuardrails` to prod, dev, and shared. At the SCP layer, `FullAWSAccess` allows all actions on all resources; this is a ceiling and does not grant an identity permission. `AshfordGuardrails` has explicit Deny statements for `iam:CreateAccessKey`, `iam:CreateLoginProfile`, `organizations:LeaveOrganization`, and `account:CloseAccount`. It has no Deny for `sts:AssumeRole`.
+
+Therefore, considered independently, the organization layer permits `sts:AssumeRole` for both Test A and Test B: `FullAWSAccess` includes it and no `AshfordGuardrails` Deny matches it. This SCP result does not change Test A's source-policy refusal. Test A still lacks a caller-side Allow for the dev role. In Test B, the source role's v4 Allow and the dev trust Allow both match, and the SCP layer does not block the request.
+
+## Executed cross-account result
+
+With the reader-session credentials active, the lab called:
 
 ```bash
 aws sts assume-role \
@@ -68,14 +78,12 @@ aws sts assume-role \
 aws sts get-caller-identity
 ```
 
-The second call returned account `418274630228` and ARN `arn:aws:sts::418274630228:assumed-role/ashford-dev-maintenance/task2-dev-20261129202603`. This destination-side identity response proves the assumption crossed accounts. The same verified dev session then successfully created and deleted a test user and role, showing that the reached role had IAM user and role management capability. Those operations do not establish unrestricted authority over every service.
+The terminal response from `GetCallerIdentity` was:
 
-The November 29 API responses and selected role/policy fields are transcribed in `evidence/dev-admin-validation-selected-fields.json`; that file labels itself as a terminal-output transcription, not a signed CloudTrail export. A search of the available CloudTrail export did not locate those November 29 session events. I therefore use the CLI identity responses as the positive execution evidence and do not assign CloudTrail event IDs to that test.
+```json
+{"Account":"418274630228","Arn":"arn:aws:sts::418274630228:assumed-role/ashford-dev-maintenance/task2-dev-20261129202603"}
+```
 
-Attribution correction: the CloudTrail `AssumeRole` event at `2026-11-19T05:30:14Z` (event `cda3eb52-1d0b-4c42-aa3c-4bf2ea6cc1bb`) is a request by the IAM user `reporting-analyst` to assume the prod `ashford-crossacct-reader` role. It is not a request to assume the dev role. The same-time `GetCallerIdentity` event `efd83d7f-5f50-454d-b06f-f1a8c1331848` identifies the IAM user as the caller. I do not use either event as proof of the November 29 cross-account success; that proof is the later CLI response showing the dev account and assumed-role ARN.
+The second response is direct evidence that the credentials returned for the cross-account request were active in account `418274630228` as `ashford-dev-maintenance`. Using that same verified dev session, the lab also successfully created and deleted a test IAM user and a test IAM role. This proves the destination role's demonstrated IAM user and role management capability; it does not claim unrestricted control of every AWS service.
 
-## Organization controls and exact conclusion
-
-`AshfordGuardrails` applies to prod, dev, and shared. Its explicit denies cover `iam:CreateAccessKey`, `iam:CreateLoginProfile`, `organizations:LeaveOrganization`, and `account:CloseAccount`. It has no deny for `sts:AssumeRole`, so it blocks neither the direct request nor the role-session request. `FullAWSAccess` allows at the SCP layer; it does not grant identity permissions. The direct request failed because the user policy did not allow the exact dev role ARN. The role-session request succeeded because its source policy allowed the request, the dev trust accepted the prod account, and no applicable SCP deny or role boundary stopped it.
-
-The evidence supports a precise result: this dev role trust and source-role policy allow the tested cross-account path after the analyst reaches `ashford-crossacct-reader`. It does not support a general claim that account boundaries always fail or always protect Ashford; the result follows from these particular policies and these executed requests.
+The November 29 CLI responses and selected role/policy fields are transcribed in `evidence/dev-admin-validation-selected-fields.json`, which is labeled as a terminal-output transcription, not a signed CloudTrail export. The available CloudTrail export does not contain those November 29 session events, so this report does not invent CloudTrail event IDs for them. The November 19 CloudTrail event at `05:30:14Z` is not the cross-account success: it records `reporting-analyst` requesting the prod reader role, followed by a `GetCallerIdentity` event identifying the IAM user. The positive proof above is the later destination identity response.
