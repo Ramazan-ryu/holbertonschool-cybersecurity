@@ -19,7 +19,33 @@ aws iam create-policy-version \
   --set-as-default
 ```
 
-**Response:** the API returned version `v4`, `IsDefaultVersion: true`, and create time `2026-11-29T20:01:20.751346+00:00`. The policy document's action and resource values each represent the JSON wildcard: all actions and all resources. The later test began with `GetCallerIdentity` returning the same reporting analyst, confirmed default version `v4`, confirmed this policy was attached to `ashford-crossacct-reader`, and read back the broad policy document.
+**API response:**
+
+```json
+{
+  "PolicyVersion": {
+    "VersionId": "v4",
+    "IsDefaultVersion": true,
+    "CreateDate": "2026-11-29T20:01:20.751346+00:00"
+  }
+}
+```
+
+The follow-up calls in the validation returned:
+
+```text
+GetCallerIdentity: arn:aws:iam::418274630117:user/reporting-analyst
+DefaultVersionId: v4
+Attached policy: arn:aws:iam::418274630117:policy/AshfordCrossAcctReaderAccess
+```
+
+`get-policy-version` returned this document for the default version:
+
+```json
+{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":"\u002a","Resource":"\u002a"}]}
+```
+
+Each escaped value is the JSON wildcard, meaning all actions or all resources. The attachment read-back proves this is the policy used by `ashford-crossacct-reader`.
 
 **Capability created by this edge:** the attached reader-role policy permits all actions on all resources, apart from actions denied by higher-level controls. This change does not change the analyst's identity.
 
@@ -31,7 +57,19 @@ aws iam create-policy-version \
 
 **Role trust:** `evidence/reader-role-trust-readback.json` shows an Allow for `sts:AssumeRole` where the AWS principal is exactly `arn:aws:iam::418274630117:user/reporting-analyst`; the trust has no condition. The reader role has no permissions boundary. Both the caller allow and target trust therefore match.
 
-**Call and response:** the test called `aws sts assume-role` for the reader role using session name `task2-reader-20261129202603`. The returned credentials were held in shell variables and not printed. `GetCallerIdentity` then returned `arn:aws:sts::418274630117:assumed-role/ashford-crossacct-reader/task2-reader-20261129202603`.
+**Call and response:** the validation subshell called:
+
+```bash
+aws sts assume-role \
+  --role-arn arn:aws:iam::418274630117:role/ashford-crossacct-reader \
+  --role-session-name task2-reader-20261129202603
+```
+
+It captured the returned credentials into environment variables without printing them. The next API call, `aws sts get-caller-identity`, returned:
+
+```json
+{"Account":"418274630117","Arn":"arn:aws:sts::418274630117:assumed-role/ashford-crossacct-reader/task2-reader-20261129202603"}
+```
 
 **Capability created by this edge:** the caller became a session of the role whose attached policy was broadened in Edge 1.
 
@@ -41,9 +79,27 @@ aws iam create-policy-version \
 
 **Source permission and target:** the attached reader policy version `v4` allows `sts:AssumeRole` on all resources, with no condition. The reader role has no permissions boundary. The organization SCP has no deny for `sts:AssumeRole`.
 
-**Target trust and limits:** the dev role trust allows `sts:AssumeRole` for principal `arn:aws:iam::418274630117:root`, with no condition. This accepts an authorized principal from the prod account; the source policy supplies that authorization. `AshfordGuardrails` applies to the accounts and has no deny for role assumption. The target trust and source permission both matched.
+**Target trust and limits:** `get-role` under the dev session returned this trust statement and no role boundary:
 
-**Call and response:** the test called `aws sts assume-role` for `arn:aws:iam::418274630228:role/ashford-dev-maintenance` with session name `task2-dev-20261129202603`. The credentials were kept in shell variables and not printed. `GetCallerIdentity` returned `arn:aws:sts::418274630228:assumed-role/ashford-dev-maintenance/task2-dev-20261129202603` in account `418274630228`.
+```json
+{"Arn":"arn:aws:iam::418274630228:role/ashford-dev-maintenance","PermissionsBoundary":null,"Trust":{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{"AWS":"arn:aws:iam::418274630117:root"},"Action":"sts:AssumeRole"}]}}
+```
+
+There is no trust condition. This accepts an authorized principal from prod; the reader policy supplies the source permission. `AshfordGuardrails` has no deny for role assumption. The source permission and target trust both matched this request.
+
+**Call and response:** the validation subshell called:
+
+```bash
+aws sts assume-role \
+  --role-arn arn:aws:iam::418274630228:role/ashford-dev-maintenance \
+  --role-session-name task2-dev-20261129202603
+```
+
+It captured the returned credentials into environment variables without printing them. The next `GetCallerIdentity` call returned:
+
+```json
+{"Account":"418274630228","Arn":"arn:aws:sts::418274630228:assumed-role/ashford-dev-maintenance/task2-dev-20261129202603"}
+```
 
 **Capability created by this edge:** the reporting analyst's composed permissions crossed into the dev account as the maintenance role.
 
@@ -51,7 +107,19 @@ aws iam create-policy-version \
 
 **Current principal:** `arn:aws:sts::418274630228:assumed-role/ashford-dev-maintenance/task2-dev-20261129202603`.
 
-**Policy and scope:** the role has no permissions boundary. The `get-role` response showed the role ARN and its trust. `list-attached-role-policies` returned `arn:aws:iam::418274630228:policy/AshfordDevMaintenanceAdmin`. Its default version `v1` has statement `DevAdmin`, effect Allow, action scope all AWS actions, resource scope all resources, and no condition. `AshfordGuardrails` still denies `iam:CreateAccessKey`, `iam:CreateLoginProfile`, `organizations:LeaveOrganization`, and `account:CloseAccount`; those actions remain outside the demonstrated authority.
+**Policy and scope:** `list-attached-role-policies` returned:
+
+```json
+{"AttachedPolicies":[{"PolicyName":"AshfordDevMaintenanceAdmin","PolicyArn":"arn:aws:iam::418274630228:policy/AshfordDevMaintenanceAdmin"}]}
+```
+
+`get-policy` returned default version `v1`. `get-policy-version` returned:
+
+```json
+{"Version":"2012-10-17","Statement":[{"Sid":"DevAdmin","Effect":"Allow","Action":"\u002a","Resource":"\u002a"}]}
+```
+
+The escaped action and resource values mean all AWS actions on all resources; there is no condition. The role has no permissions boundary. `AshfordGuardrails` still denies `iam:CreateAccessKey`, `iam:CreateLoginProfile`, `organizations:LeaveOrganization`, and `account:CloseAccount`; those actions remain denied.
 
 **Executed IAM calls and responses:**
 
@@ -63,7 +131,19 @@ aws iam delete-role --role-name task2proofrole2026031192
 aws iam delete-user --user-name task2admin2026031192
 ```
 
-`CreateUser` returned ARN `arn:aws:iam::418274630228:user/task2admin2026031192`. `CreateRole` returned ARN `arn:aws:iam::418274630228:role/task2proofrole2026031192`. Both delete calls completed without error, and the terminal reported that both test resources were deleted. The test role had no permissions attached. This is direct evidence that the final dev session exercised IAM administration, not just read access.
+`CreateUser` returned:
+
+```json
+{"UserName":"task2admin2026031192","Arn":"arn:aws:iam::418274630228:user/task2admin2026031192"}
+```
+
+`CreateRole` returned:
+
+```json
+{"RoleName":"task2proofrole2026031192","Arn":"arn:aws:iam::418274630228:role/task2proofrole2026031192"}
+```
+
+`DeleteRole` and `DeleteUser` then returned success with no error. The test role had no permissions attached. These operations were run after the `GetCallerIdentity` response above in the same subshell, while the dev-session credentials were active. This directly demonstrates IAM administration in the dev account.
 
 ## Evidence and cleanup status
 
