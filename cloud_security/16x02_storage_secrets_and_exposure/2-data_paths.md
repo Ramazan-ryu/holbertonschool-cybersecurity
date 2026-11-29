@@ -42,6 +42,29 @@ This URL is a bearer capability: the signature authorizes possession of the URL 
 
 ### Resource-side policy evidence
 
+Executed inspection command:
+
+```bash
+aws s3api get-bucket-policy --bucket alderbrook-partner-share-ab7f3a
+```
+
+The account returned a successful policy response with statement `PartnerFeed`:
+
+```json
+{
+  "Sid": "PartnerFeed",
+  "Effect": "Allow",
+  "Principal": {"AWS": "arn:aws:iam::905501234789:root"},
+  "Action": ["s3:GetObject", "s3:ListBucket"],
+  "Resource": [
+    "arn:aws:s3:::alderbrook-partner-share-ab7f3a",
+    "arn:aws:s3:::alderbrook-partner-share-ab7f3a/*"
+  ]
+}
+```
+
+This is direct evidence of the resource-side policy only; it is not an access test as a Northmoor identity.
+
 The `PartnerFeed` policy grants account `905501234789`:
 
 - `s3:GetObject` on `arn:aws:s3:::alderbrook-partner-share-ab7f3a/*`, including `share/partner-feed.json`.
