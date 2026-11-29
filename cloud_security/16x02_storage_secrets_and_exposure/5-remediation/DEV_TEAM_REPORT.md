@@ -12,6 +12,8 @@ An old AWS key was saved in the app's Git history. It belongs to `reporting-role
 
 The handover says a scheduled job decrypts records. CloudTrail also shows repeated successful decrypt requests from `reporting-role-key`. This strongly links the user to the job, but the app files do not show the job's live identity or setup.
 
+Earlier checks also found a second live AWS credential for `dashboards-ro`. It successfully read the same PHI object. Its exact KMS permission is not known. The current bucket Deny names only `reporting-role-key`, so we have no proof that `dashboards-ro` is blocked after the change.
+
 ## What we changed and tested
 
 We changed the PHI bucket policy. It now denies `GetObject` and `ListBucket` to `reporting-role-key`. The wildcard public Allow is gone. The policy read-back showed both Deny rules, and the policy status returned `IsPublic: false`.
@@ -26,16 +28,18 @@ After the policy change, `sec-reviewer` also read `ops/retention-report.md` succ
 
 The bucket policy blocks `reporting-role-key` from reading or listing the PHI bucket. The old key is still active, and its KMS permission is still present. The key may still access other resources. The scheduled report may fail because this user can no longer read PHI.
 
+`dashboards-ro` also read the PHI object before the change. Its access after the change is not tested. Its KMS permission is not known.
+
 Rotating the key alone will not restore access. The current Deny names the IAM user, so it will also block a new key for that same user.
 
 ## What we need from the dev team
 
 1. Confirm the identity used by the scheduled reporting job and show where its AWS credentials are set.
-2. Choose a safe replacement. A dedicated IAM role is preferred. If the same IAM user is kept, update the bucket policy after the old key is disabled.
-3. Give the replacement only the S3 and KMS permissions needed for the report.
-4. Update the job to use the replacement and confirm that it runs.
-5. Disable or delete the old key after the replacement works.
-6. Save test results without saving any secret values or PHI data. Show that the new identity can read the same object to `/dev/null`, and that the old key can no longer authenticate.
+2. Check `dashboards-ro`'s purpose and S3/KMS permissions. Decide whether its PHI access is approved.
+3. Choose a safe replacement for the reporting job. A dedicated IAM role is preferred. If the same IAM user is kept, update the bucket policy because its Deny also blocks a new key for that user.
+4. Give the approved replacement only the S3 and KMS permissions it needs. Update the job and confirm that it runs.
+5. Disable or delete the old reporting key after the replacement works. Review and rotate the `dashboards-ro` key too if it is still live and not approved.
+6. Save test results without secret values or PHI data. Show that the replacement can read the required object to `/dev/null`, and that each old key can no longer authenticate.
 
 ## Evidence and limits
 
