@@ -25,6 +25,83 @@ The bucket-policy `Deny` is immediate, resource-scoped containment. It blocks th
 - `reporting-read-after.txt` — with bucket BPA temporarily all-false, the same principal's `GetObject` returned HTTP 403 `Forbidden` (AWS CLI exit status 254); the body went to `/dev/null`. `GetCallerIdentity` before the read still identified `reporting-role-key`. The policy read-back showed the matching Deny. This distinguishes the bucket-policy deny from the BPA mask. The shim did not provide a request ID in the CLI error.
 - `ops-read-after.json` — after the PHI policy change and BPA restoration PUT, `sec-reviewer` successfully read the 76-byte `ops/retention-report.md`; the body went to `/dev/null`.
 
+### Verbatim policy before/after evidence
+
+Before change, `aws s3api get-bucket-policy --bucket alderbrook-phi-records-ab7f3a --query Policy --output text | jq .` returned:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "LegacyClinicSync",
+      "Effect": "Allow",
+      "Principal": "*",
+      "Action": ["s3:GetObject", "s3:ListBucket"],
+      "Resource": [
+        "arn:aws:s3:::alderbrook-phi-records-ab7f3a",
+        "arn:aws:s3:::alderbrook-phi-records-ab7f3a/*"
+      ]
+    }
+  ]
+}
+```
+
+After `aws s3api put-bucket-policy --bucket alderbrook-phi-records-ab7f3a --policy file://5-remediation/phi-records-policy.json`, the same read-back returned:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "DenyExposedReportingObjectRead",
+      "Effect": "Deny",
+      "Principal": {"AWS": "arn:aws:iam::734112396500:user/reporting-role-key"},
+      "Action": "s3:GetObject",
+      "Resource": "arn:aws:s3:::alderbrook-phi-records-ab7f3a/*"
+    },
+    {
+      "Sid": "DenyExposedReportingBucketList",
+      "Effect": "Deny",
+      "Principal": {"AWS": "arn:aws:iam::734112396500:user/reporting-role-key"},
+      "Action": "s3:ListBucket",
+      "Resource": "arn:aws:s3:::alderbrook-phi-records-ab7f3a"
+    }
+  ]
+}
+```
+
+The post-change status read-back was `{"PolicyStatus":{"IsPublic":false}}`.
+
+### Executed access responses
+
+Before the policy change, while bucket BPA was all-false, `GetCallerIdentity` returned `arn:aws:iam::734112396500:user/reporting-role-key`; its `GetObject` succeeded with `ContentLength: 6625`, `ServerSideEncryption: aws:kms`, and `SSEKMSKeyId: alias/alderbrook-phi`. The body was written to `/dev/null`.
+
+After the policy change, with bucket BPA again all-false, `GetCallerIdentity` returned the same principal. The same object request returned:
+
+```text
+An error occurred (403) when calling the GetObject operation: Forbidden
+aws_exit_status=254
+```
+
+This is the same authenticated principal and object as the successful baseline. The post-change policy read-back contains the matching explicit Deny, and BPA was all-false during the request, so the refusal demonstrates the bucket-policy change rather than the BPA mask. No request ID was returned by the shim.
+
+After the explicit all-true BPA PUT, `aws s3api get-object --bucket alderbrook-ops-ab7f3a --key ops/retention-report.md /dev/null` succeeded as `sec-reviewer`:
+
+```json
+{
+  "AcceptRanges": "bytes",
+  "LastModified": "2026-11-19T23:49:25+00:00",
+  "ContentLength": 76,
+  "ETag": "\"204e47f1ef2dac8acfe79ea06d6070da\"",
+  "ChecksumCRC32": "gBQiPg==",
+  "ContentType": "binary/octet-stream",
+  "Metadata": {}
+}
+```
+
+The body was written to `/dev/null`.
+
 The validation block stopped after the expected denial because it checked for the literal text `AccessDenied`, while this shim returned `Forbidden`. Its subshell exit trap attempted to restore all four BPA flags to `true`; an explicit all-true `PutBucketPublicAccessBlock` was then issued successfully. The shim's `GetPublicAccessBlock` read still returns HTTP 500, so flag values cannot be independently read back. The remediation result is established by testing the same reporting principal while BPA was all-false, then observing its denial under the matching bucket-policy Deny.
 
 ## Legitimate operation survived
