@@ -23,25 +23,30 @@ The provider is the registered OIDC provider `token.actions.githubusercontent.ex
 
 ## Exact admitted external identities
 
-The trust admits exactly the following external identity tuples:
+The trust admits claim tuples from actual, AWS-validated tokens issued by the registered provider, subject to the exact audience check. It does not define a literal list of repositories or subjects.
 
-| Claim | Required value for admission | Effect of the trust statement |
+Let `P` be the registered provider and `T(P)` its actually issued tokens that AWS validates as authentic and unexpired. Define `T_a` as those tokens in `T(P)` whose `aud` claim equals `sts.amazonaws.com`. For each claim `c`, let `V_c` be the set of values of `c` that occur in `T_a`. The complete admitted external identity set is:
+
+```text
+I = { (iss, aud, sub, repository, repository_owner, repository_id, ref, workflow, environment, other present claims)
+      | the tuple is the actual claim tuple of a token in T_a }
+```
+
+Its exact value constraints are:
+
+| Identity field | Admitted value set | Trust-policy match |
 |---|---|---|
-| Issuer / `iss` | `token.actions.githubusercontent.example`, through provider ARN `arn:aws:iam::418274630117:oidc-provider/token.actions.githubusercontent.example` | Fixed to this registered provider. A different issuer does not match `Principal.Federated`. |
-| Audience / `aud` | `sts.amazonaws.com` | Must equal this exact string under `StringEquals`. A different audience does not match. |
-| Subject / `sub` | Any subject value actually present in an otherwise valid token issued by this provider with the required audience | No `sub` condition exists. It is not limited to `repo:ashford-fin/*` or to any other repository pattern. |
-| Repository / `repository` | Any value actually present in such a token | Not checked by this trust. |
-| Owner / `repository_owner` | Any value actually present in such a token | Not checked by this trust. |
-| Repository ID / `repository_id` | Any value actually present in such a token | Not checked by this trust. |
-| Ref / `ref` | Any value actually present in such a token | Not checked by this trust. |
-| Workflow / `workflow` | Any value actually present in such a token | Not checked by this trust. |
-| Environment / `environment` | Any value actually present in such a token | Not checked by this trust. |
+| `iss` / issuer | The registered provider `token.actions.githubusercontent.example` | Fixed by `Principal.Federated` = `arn:aws:iam::418274630117:oidc-provider/token.actions.githubusercontent.example` |
+| `aud` / audience | Exactly `sts.amazonaws.com` | `StringEquals` on `token.actions.githubusercontent.example:aud` |
+| `sub` / subject | `V_sub`, the subject values present in actual tokens in `T_a` | No subject condition or subject pattern |
+| `repository` | `V_repository`, the values present in actual tokens in `T_a` | No repository condition |
+| `repository_owner` | `V_repository_owner`, the values present in actual tokens in `T_a` | No owner condition |
+| `repository_id` | `V_repository_id`, the values present in actual tokens in `T_a` | No repository-ID condition |
+| `ref` | `V_ref`, the values present in actual tokens in `T_a` | No ref condition |
+| `workflow` | `V_workflow`, the values present in actual tokens in `T_a` | No workflow condition |
+| `environment` | `V_environment`, the values present in actual tokens in `T_a` | No environment condition |
 
-In set form, let `P` be the registered provider and let `T(P)` contain only tokens it actually issues that AWS validates as authentic and unexpired. The admitted identities are all tuples `(iss, aud, sub, repository, repository_owner, repository_id, ref, workflow, environment, other claims present)` from `T(P)` where `iss` is `P` and `aud` equals `sts.amazonaws.com`. The remaining tuple fields keep their actual token values; the trust imposes no equality or pattern test on them.
-
-This names the complete provider-issued identity population admitted by the trust. It does not mean every possible repository, owner, ref, workflow, or environment combination exists: a tuple is in the set only if the provider actually issues that valid token. It also means the role is not limited to `ashford-fin`; any other repository or organization represented by a matching token is admitted when the provider issues it.
-
-The principal match is the exact registered OIDC provider ARN. The policy has no `StringLike` or other condition on `sub`, and no partial subject pattern that binds the role to `ashford-fin` or any other owner or repository. `StringEquals` applies only to the `aud` key and compares it to `sts.amazonaws.com` exactly.
+The tuple must occur together in an actual token in `T_a`; the sets are not combined as a Cartesian product. This is the exact issuer, audience, subject, repository, owner, repository-ID, ref, workflow, and environment population admitted by the trust. The trust does not further narrow the actual value sets for `sub`, repository, owner, repository ID, ref, workflow, or environment. It contains no `StringLike`, no partial subject pattern, and no binding to `ashford-fin`.
 
 ## Likely intent and the gap
 
