@@ -2235,7 +2235,6 @@ rules:
   - get
   - list
   - watch
-  - create
 - apiGroups:
   - ''
   resources:
@@ -4310,6 +4309,7 @@ spec:
         securityContext:
           allowPrivilegeEscalation: false
 ---
+# Hardened version of the exported media-processing/transcoder Deployment; see 5-cost.md.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -4327,10 +4327,14 @@ spec:
     spec:
       serviceAccountName: media-worker
       automountServiceAccountToken: true
+      hostNetwork: false
+      volumes: []
       containers:
       - name: app
         image: registry.trellis.internal/media-processing/transcoder:1.0.0
+        volumeMounts: []
         securityContext:
+          privileged: false
           allowPrivilegeEscalation: false
           runAsNonRoot: true
           readOnlyRootFilesystem: true
@@ -4753,3 +4757,18 @@ spec:
         image: registry.trellis.internal/staging/staging-app-3:1.0.0
         securityContext:
           allowPrivilegeEscalation: false
+
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: ci-runner-platform-deploy
+  namespace: platform
+subjects:
+- kind: ServiceAccount
+  name: ci-runner
+  namespace: build
+roleRef:
+  kind: Role
+  name: platform-deployer
+  apiGroup: rbac.authorization.k8s.io

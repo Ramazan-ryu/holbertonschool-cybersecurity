@@ -1,5 +1,9 @@
 Kubescape NSA manifest rescan — execution record
 
+## Validation status
+
+The scan summary below documents the earlier fixed snapshot. It is not evidence for the latest `5-fixed_manifests.yaml` revision, which now retains `ci-runner-platform-deploy`, removes only `create` from `platform-deployer`, and explicitly sets `transcoder` host networking, volumes, mounts, and privileged mode to safe values. Re-run the after-scan against that exact revision and replace this status with the actual output before submission. No clean result for the latest revision is claimed here.
+
 ## Invocation
 
 Kubescape `v4.0.16`, NSA framework from `/opt/kubescape/frameworks/nsa.json`, JSON format. The same scanner and options were used for the source export and fixed manifest; only the input and output paths differed.

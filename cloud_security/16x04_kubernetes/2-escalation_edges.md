@@ -22,13 +22,13 @@
 
 | ID | Starting subject | Enabling permission [E] | Becomes | Reach | Status |
 |---|---|---|---|---|---|
-| E1 | `build/ci-runner` | Pod create in `platform` | `platform/controller-admin`, then the rights granted by `platform-controller-admin` | ClusterRole `cluster-superuser`, cluster-wide wildcard rules | Conditional, behavior-derived |
+| E1 | `build/ci-runner` | Pod create in `platform` through namespaced RoleBinding `ci-runner-platform-deploy` | `platform/controller-admin` | Cluster-wide rights come only from ClusterRoleBinding `platform-controller-admin` → wildcard ClusterRole `cluster-superuser` | Conditional, behavior-derived |
 | E2 | `prod/deploy-bot` | Deployment create/update in `prod` | `prod/billing-reconciler` | Legacy `billing-secrets` read; Job create in `prod` | Behavior-derived (1 [K] step) |
 | E3 | `prod/deploy-bot` | Deployment create/update in `prod` | `prod/orders-api-sa` | `prod` ConfigMaps and Secrets read | Behavior-derived (1 [K] step) |
 | E4 | `prod/billing-reconciler` | `create` on Jobs in `prod` | Pod created from a Job template selecting `prod/orders-api-sa` | `orders-api-config`: read/watch Secrets and ConfigMaps in `prod` | Conditional, behavior-derived |
 | E5 | `media-processing/mediaproce-svc-01`, `-02`, `-03` | Pod update/patch in `media-processing` | A Pod created from the `transcoder` Deployment template, if present | `media-worker` identity and the template's declared privileged context | Conditional on Pod existence, accepted image update, and successful pull |
 | E6 | `maya.chen` | `impersonate` on ServiceAccounts through RoleBinding `maya-billing-migrator` → Role `billing-migrator` R2 | `reconcile-job` and `legacybill-svc-01` through `legacybill-svc-07` in `legacy-billing-migration` | Per-target grants enumerated below; `reconcile-job` has none, others have namespace-scoped grants, none has Secret access | Behavior-derived (2 [K] scope steps) |
-| N1 | `prod/deploy-bot` | `migration-operator` has role creation/delegation verbs but only `get,list` on RoleBindings | No added grant | Cannot create or modify a RoleBinding; namespaced scope only | Dead end |
+| N1 | `prod/deploy-bot` | `migration-operator` has `create/bind/escalate` on Roles/ClusterRoles, but no RoleBinding `create/update/patch` | No added grant | `get,list` on RoleBindings is read-only; namespaced scope only | Dead end |
 
 ---
 
@@ -36,15 +36,15 @@
 
 ### E1. `build/ci-runner` can run a Pod as `platform/controller-admin`
 
-**Step 1 [E]: enabling grant.** RoleBinding `ci-runner-platform-deploy` in namespace `platform` names ServiceAccount `ci-runner` in namespace `build` and Role `platform-deployer`. That Role grants `create` on core Pods (and get/list/watch) in `platform` only (`roles.yaml`, Role `platform-deployer`).
+**Step 1 [E]: namespaced enabling grant.** RoleBinding `ci-runner-platform-deploy` in namespace `platform` names ServiceAccount `ci-runner` in namespace `build` and Role `platform-deployer`. That Role grants `create` on core Pods (and get/list/watch) in `platform` only (`roles.yaml`, Role `platform-deployer`). This namespaced RoleBinding grants no cluster-wide privilege and does not itself grant the permissions of `controller-admin`.
 
-**Step 2 [E]: target identity and its own grant.** ServiceAccount `controller-admin` exists in `platform` (`serviceaccounts.yaml`). ClusterRoleBinding `platform-controller-admin` binds that exact ServiceAccount to ClusterRole `cluster-superuser`; the ClusterRole's rule is wildcard API groups, resources, and verbs (`clusterrolebindings.yaml`; `clusterroles.yaml`).
+**Step 2 [E]: separate cluster-wide target grant.** ServiceAccount `controller-admin` exists in `platform` (`serviceaccounts.yaml`). The separate ClusterRoleBinding `platform-controller-admin` binds that exact ServiceAccount to ClusterRole `cluster-superuser`; the ClusterRole's rule is wildcard API groups, resources, and verbs (`clusterrolebindings.yaml`; `clusterroles.yaml`). The cluster-wide scope comes from this ClusterRoleBinding and ClusterRole, not from `ci-runner-platform-deploy`.
 
 **Step 3 [E]: no listed admission control blocks this choice.** The `disallow-privileged` ValidatingAdmissionPolicy applies to Deployments and its binding is Audit-only (`admission/policies.yaml`; `admission/bindings.yaml`). It does not validate `serviceAccountName`. Namespace `platform` has PSA `enforce: baseline`; a Pod still must meet that baseline, but that label does not forbid selecting `controller-admin`.
 
 **Step 4 [K]: same-namespace ServiceAccount selection.** Using the Pod-create grant in `platform`, `build/ci-runner` can request a Pod whose spec sets `serviceAccountName: controller-admin` and `automountServiceAccountToken: true`. Kubernetes runs that Pod as the selected `platform/controller-admin` ServiceAccount and supplies its token. This uses a ServiceAccount in the Pod's own namespace; no cross-namespace selection is claimed. The existing `platform-controller` Deployment also selects this ServiceAccount and enables token automount (`workloads/platform/daemonsets.yaml`, lines 16–17).
 
-**Result.** Pod creation alone does not grant cluster-wide authority. If a Pod is admitted and its image is available, the path is: `build/ci-runner` creates a Pod in `platform` → the Pod selects `platform/controller-admin` → ClusterRoleBinding `platform-controller-admin` gives that identity the wildcard `cluster-superuser` rules cluster-wide. This is a conditional Kubernetes-behavior path from the exported grant, not an executed Pod or API request.
+**Result.** Pod creation alone does not grant cluster-wide authority. If a Pod is admitted and its image is available, the path is: `build/ci-runner` receives only namespaced Pod-create authority through `ci-runner-platform-deploy` → creates a Pod in `platform` selecting `platform/controller-admin` → that ServiceAccount receives cluster-wide wildcard rights through the separate ClusterRoleBinding `platform-controller-admin` → ClusterRole `cluster-superuser`. The scope expands only at the final binding. This is a conditional Kubernetes-behavior path from the export, not an executed Pod or API request.
 
 ---
 
