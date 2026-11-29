@@ -10,9 +10,27 @@ Starting principal: `arn:aws:iam::418274630117:user/reporting-analyst`. The call
 
 First authorization check — function creation: `ReportingAnalystAccess`, statement `ChainA_Compute`, has `Effect: Allow`; its actions are `lambda:CreateFunction` and `lambda:InvokeFunction`; its resource scope is all resources; it has no condition. The requested action `lambda:CreateFunction` and the new function match that scope.
 
+Policy fields for this check:
+
+```json
+{"Sid":"ChainA_Compute","Effect":"Allow","Action":["lambda:CreateFunction","lambda:InvokeFunction"],"Resource":"*"}
+```
+
 Second authorization check — role handoff: the same `CreateFunction` request specified `arn:aws:iam::418274630117:role/ashford-batch-exec`. `ReportingAnalystAccess`, statement `ChainA_PassAndRun`, has `Effect: Allow`; its action is `iam:PassRole`; its resource is exactly that role ARN; it has no condition. `iam:PassRole` is checked as part of this function-creation request; it is not a separate API call. The successful response with the exact `Role` value is evidence that both caller-side checks accepted this request.
 
+Policy fields for this check:
+
+```json
+{"Sid":"ChainA_PassAndRun","Effect":"Allow","Action":"iam:PassRole","Resource":"arn:aws:iam::418274630117:role/ashford-batch-exec"}
+```
+
 Limits on the caller: the user's permissions boundary is `ReportingAnalystBoundary`, statement `CapRead`. It has `Effect: Allow`; its action set includes all S3 Get actions, all S3 List actions, all IAM actions, all Lambda actions, all SQS actions, and `sts:AssumeRole`; its resource scope is all resources; it has no condition. As a permissions boundary, this is only a ceiling: it does not grant either action. It does allow both relevant action families at the needed resource scope, so it does not filter either identity-policy allow here. This boundary belongs to `reporting-analyst`; it is not attached to `ashford-batch-exec`.
+
+The exact boundary fields are:
+
+```json
+{"Sid":"CapRead","Effect":"Allow","Action":["s3:Get*","s3:List*","iam:*","lambda:*","sqs:*","sts:AssumeRole"],"Resource":"*"}
+```
 
 Effective caller authorization, evaluated action by action:
 
@@ -51,7 +69,26 @@ Capability gained: the analyst configured a Lambda workload to use the batch exe
 
 The `get-role` response for `arn:aws:iam::418274630117:role/ashford-batch-exec` shows a trust statement with `Effect: Allow`, `Principal.Service: lambda.amazonaws.com`, `Action: sts:AssumeRole`, and no condition. This is the receiver-side trust: it lets Lambda assume the role. It does not grant `reporting-analyst` permission to pass the role; that came from `ChainA_PassAndRun` in Step 1.
 
-`AshfordBatchExecAdmin`, default version `v1`, is attached to the batch role. Its policy statement has `Effect: Allow`, permits every AWS action, and applies to every AWS resource; there is no condition. The execution role has no permissions boundary. Effective execution-role authority is therefore every action and resource permitted by that role policy, minus the explicit account SCP denials: `iam:CreateAccessKey`, `iam:CreateLoginProfile`, `organizations:LeaveOrganization`, and `account:CloseAccount`. `FullAWSAccess` does not add permissions beyond the role policy, and `AshfordGuardrails` removes those four actions. The user's `CapRead` boundary does not limit the role session: it is attached only to `reporting-analyst`, not to the execution role. This is the effective authority after the SCP limits; it is broad, but not unrestricted.
+The attached-policy read-back identifies `AshfordBatchExecAdmin`, default version `v1`. These are its actual statement fields:
+
+```json
+{"Effect":"Allow","Action":"*","Resource":"*"}
+```
+
+Here `Action: "*"` means every AWS action, and `Resource: "*"` means every AWS resource. There is no condition. The execution-role `get-role` read-back returned `PermissionsBoundary: null`.
+
+The effective execution-role calculation is distinct from the caller calculation above:
+
+| Layer on the Lambda execution identity | Actual effect |
+|---|---|
+| `AshfordBatchExecAdmin` v1 identity policy | Allows every AWS action on every AWS resource |
+| Execution-role permissions boundary | None (`PermissionsBoundary: null`) |
+| Prod SCP `FullAWSAccess` | Allows actions at the SCP layer; it is not an identity grant |
+| Prod SCP `AshfordGuardrails` | Explicitly denies `iam:CreateAccessKey`, `iam:CreateLoginProfile`, `organizations:LeaveOrganization`, and `account:CloseAccount`; it does not deny other actions in this chain |
+| `ReportingAnalystBoundary` / `CapRead` | Does not apply to this role session; it is attached to `reporting-analyst` only |
+| Effective role authority | Every action on every resource allowed by the role policy, except the four actions denied by `AshfordGuardrails` and any service/resource-specific controls |
+
+Thus the function is configured with a role that has broad authority subject to the prod SCP ceiling. The user's boundary allowed the caller to configure and pass the role, but is not inherited by the role session. This is the effective authority after SCP limits; it is broad, but not unrestricted.
 
 This trust and role policy explain the authority assigned to the function. They do not prove successful runtime use of that authority.
 
