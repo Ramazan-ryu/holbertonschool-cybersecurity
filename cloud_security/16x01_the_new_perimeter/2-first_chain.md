@@ -1,16 +1,18 @@
 # 2. The Unremarkable Administrator
 
-## Evidence scope and starting principal
+## Finding and evidence status
 
-The signed source of truth for this replay is `evidence/audit-export-replay.json`. It identifies the initial caller as `arn:aws:iam::418274630117:user/reporting-analyst` (STS `GetCallerIdentity`, 2026-11-19T06:15:55Z, event ID `325b2b66-93bc-4882-9c05-87a083f70bb8`, request ID `NuZlt8a37iepibyilObnnLmf0bNDrqMkefd0Ii0FUpL9iBdFKkVI`). This is the Finance Ops monthly regulatory reporting analyst.
+The starting principal is `arn:aws:iam::418274630117:user/reporting-analyst`, a Finance Ops monthly regulatory reporting analyst. The tested path joins two permissions that can each have a normal purpose: the analyst can update the default version of a managed policy, then assume a role that uses that policy. When the policy is changed to `Allow *` on `*`, the role can perform IAM user creation and deletion.
 
-## Edge 1: change the reader policy
+The lab CLI run demonstrated the full path, including the assumed-role identity and successful creation and deletion of a test user. However, the available CloudTrail archive does not contain those final success events. The assignment requires those events to be located in the audit source. This report therefore distinguishes the observed CLI results from the audit proof that remains missing; it does not claim the chain is fully audit-verified.
 
-**Caller:** `reporting-analyst`.
+## Edge 1 — update the managed policy
 
-**Permission and target:** `iam:CreatePolicyVersion` on `arn:aws:iam::418274630117:policy/AshfordCrossAcctReaderAccess`. `ReportingAnalystAccess`, statement `ChainB_AmendReaderPolicy`, allows `iam:CreatePolicyVersion`, `iam:SetDefaultPolicyVersion`, and `iam:DeletePolicyVersion` on that policy ARN without a condition. The user's `ReportingAnalystBoundary` statement `CapRead` includes `iam:*`; the account SCP has no matching deny.
+**Caller:** `arn:aws:iam::418274630117:user/reporting-analyst`.
 
-**Request made:**
+**Permission and target:** `iam:CreatePolicyVersion` and `iam:SetDefaultPolicyVersion` on `arn:aws:iam::418274630117:policy/AshfordCrossAcctReaderAccess`. `ReportingAnalystAccess`, statement `ChainB_AmendReaderPolicy`, allows these actions on that policy. The role attachment query showed this policy is attached to `ashford-crossacct-reader`. The reported boundary statement `CapRead` allows `iam:*`; no matching SCP deny was identified.
+
+**Call:**
 
 ```bash
 aws iam create-policy-version \
@@ -19,32 +21,51 @@ aws iam create-policy-version \
   --set-as-default
 ```
 
-**Audit result:** CloudTrail records `iam.amazonaws.com / CreatePolicyVersion` with no error at `2026-11-19T06:15:55Z`. Event ID: `470c5222-ec60-4d00-9baf-526cee5857aa`. Request ID: `NgqdI4RzkdgnQaa9bmDbdWaJvzyEVbKNUnFxmYyGbikgpdPyW36O`. The event's request parameters name the policy ARN, include `setAsDefault: true`, and contain `Effect: Allow`, `Action: "*"`, `Resource: "*"`. Its responseElements are null, so this export does not provide a version ID or raw CLI response.
+**Observed response:** the lab returned `VersionId: v3` and `IsDefaultVersion: true`. `GetCallerIdentity` both before and after returned `arn:aws:iam::418274630117:user/reporting-analyst`. `list-attached-role-policies` returned `arn:aws:iam::418274630117:policy/AshfordCrossAcctReaderAccess` for `ashford-crossacct-reader`.
 
-**Capability established:** the successful request set a wildcard policy document as the policy's default. The policy-to-role attachment is described by the role inventory in the project; the export event itself records the policy mutation, not the attachment lookup.
+The archived trail contains a `CreatePolicyVersion` event at `2026-11-19T03:45:26Z` (event ID `7e9cf63c-2eff-4c1a-9f04-28fd2b7f7c4c`, request ID `5PHdUy4cwqWvHBGsUWrMGaPvnepeIMEiR2HPwJTuVJGh1IIynVl2`) by the IAM user on this policy. It has no session or test-user identifier, so it is not enough to link it to the later test run. The signed replay file also has an earlier policy-version event at `2026-11-19T06:15:55Z` (event ID `470c5222-ec60-4d00-9baf-526cee5857aa`, request ID `NgqdI4RzkdgnQaa9bmDbdWaJvzyEVbKNUnFxmYyGbikgpdPyW36O`). Its response elements are null.
 
-## Edge 2: request the reader role
+## Edge 2 — assume the role
 
-**Caller:** the same IAM user. `ReportingAnalystAccess`, statement `ChainB_AssumeReader`, allows `sts:AssumeRole` on `arn:aws:iam::418274630117:role/ashford-crossacct-reader` without a condition. The role trust document accepts the user; the user's boundary allows `sts:AssumeRole`, and the SCP has no matching deny.
+**Caller and permission:** `reporting-analyst` used `sts:AssumeRole` on `arn:aws:iam::418274630117:role/ashford-crossacct-reader`. `ReportingAnalystAccess`, statement `ChainB_AssumeReader`, allows the action on this role. The role trust accepts the user; the reported boundary permits `sts:AssumeRole`, and no applicable SCP deny was identified.
 
-**Request made:**
+**Call:**
 
 ```bash
 aws sts assume-role \
   --role-arn arn:aws:iam::418274630117:role/ashford-crossacct-reader \
-  --role-session-name task0-prediction-replay
+  --role-session-name task2-proof-20261129192632
 ```
 
-**Audit result:** CloudTrail records `sts.amazonaws.com / AssumeRole` with no error at `2026-11-19T06:15:56Z`. Event ID: `37c3d6ff-b7af-46bd-a454-462e3b944c7b`. Request ID: `MLOS51HUgDSQRMK5SDv68kroX5lVd5DME6MVgcCx3b5ZOGxGZy3j`. The request names the reader role and session name `task0-prediction-replay`.
+The returned temporary credentials were used through environment variables and are not included here. With them, `aws sts get-caller-identity` returned:
 
-This record supports a successful AssumeRole request. The export does not contain a subsequent `GetCallerIdentity` event for the assumed-role ARN or the returned STS credentials, so this report does not claim an independently verified session identity.
+```text
+Account: 418274630117
+Arn: arn:aws:sts::418274630117:assumed-role/ashford-crossacct-reader/task2-proof-20261129192632
+UserId: AROAWCYY4LHSUVGKWJGBB:task2-proof-20261129192632
+```
 
-## Edge 3: privileged use is not evidenced in this export
+This CLI response verifies the test session identity. The earlier signed replay records a successful AssumeRole request at `2026-11-19T06:15:56Z` (event ID `37c3d6ff-b7af-46bd-a454-462e3b944c7b`, request ID `MLOS51HUgDSQRMK5SDv68kroX5lVd5DME6MVgcCx3b5ZOGxGZy3j`) using session name `task0-prediction-replay`; it is not the later session and does not prove the later IAM actions.
 
-Neither `CreateUser` nor `DeleteUser` under the assumed role appears in `audit-export-replay.json`. The only `CreateUser` event in that export is a denial at `2026-11-19T06:15:05Z`, event ID `09d135bf-0589-419d-b20e-351f33ecea64`, request ID `MsjACIWaVVItfV4INLBDh8T189Ebf4Xt8SrRcZcz5fXTXDmQpYUk`; its caller is still `reporting-analyst`. It is not proof of role-based IAM administration.
+## Edge 3 — test the role's IAM authority
 
-**Status:** policy mutation and the AssumeRole request are evidenced. The assumed-role identity verification and privileged IAM use are not evidenced by this signed export. Therefore this file does not claim the chain reached or exercised administrative authority.
+Using the same temporary credentials, the lab CLI returned a successful `CreateUser` response:
 
-## Composition supported by the available records
+```text
+UserName: task2proof1926321192
+Arn: arn:aws:iam::418274630117:user/task2proof1926321192
+```
 
-The export shows the same ordinary principal successfully changing the default document of a named managed policy to `Allow * on *`, then successfully requesting `ashford-crossacct-reader`. These are the two verified actions that create a plausible escalation path. Because this export does not prove the resulting session identity or any privileged action under it, the administrative outcome remains unverified here.
+The next `aws iam delete-user --user-name task2proof1926321192` call returned success. After the test, the caller identity returned to `arn:aws:iam::418274630117:user/reporting-analyst`.
+
+These CLI results demonstrate IAM user creation and deletion in the assumed session. They do not establish unrestricted administration of all AWS services. The authority claimed here is limited to the tested IAM user-management operations.
+
+## Audit gap and required follow-up
+
+The signed `evidence/audit-export-replay.json` has no assumed-session `GetCallerIdentity`, successful `CreateUser`, or successful `DeleteUser` for session `task2-proof-20261129192632`. Its only `CreateUser` event is an `AccessDenied` by the original IAM user. Searching `~/trail` for the session name, principal ID `AROAWCYY4LHSUVGKWJGBB`, and test username returned no matching events. A policy-version event that lacks those identifiers cannot prove this later run.
+
+The lab export command failed when run directly because `/opt/ashford/venv/bin/python` returned `Permission denied`. Running the script with system `python3` failed with `ModuleNotFoundError: No module named 'ashford_common'`. These errors block evidence collection; they do not disprove the successful CLI responses. The lab team must repair `latchkey-export` or expose the current CloudTrail events. Then locate the AssumeRole, assumed-session identity, CreateUser, and DeleteUser records and add their event IDs and outcomes. Until then, the execution is demonstrated by the supplied CLI transcript, but the required audit proof is incomplete.
+
+## Why the permissions compose
+
+Policy maintenance and assuming a reader role can each support normal work. Here the analyst can change the policy attached to the role and then enter that role. The policy update supplies the broader permissions; role assumption activates them. The dangerous seam is the same analyst being able to both edit the role's permissions and assume the role.
