@@ -7,7 +7,7 @@ The role under review is `arn:aws:iam::500100200300:role/marlowe-order-processor
 This report keeps two evidence sets separate:
 
 1. **Code baseline:** seven SDK operations visible in the handler source, listed in section 1. These are source observations, not calls made during the role tests.
-2. **Role test session:** six out-of-code inventory calls made with the `fn-review` assumed-role credentials, listed in section 2. No handler invocation or handler-path execution is claimed for this session.
+2. **Role test sessions:** six out-of-code inventory calls made with `fn-review` credentials, listed in section 2, and a separate three-call recheck under `reach`, listed in section 3. Neither session invoked the handler or executed its code path.
 
 The saved STS identity response `71-fn-identity.json` reports:
 
@@ -17,7 +17,7 @@ The saved STS identity response `71-fn-identity.json` reports:
 
 The STS session record for this assumption was removed during cleanup. The identity basis available for these tests is the saved `71-fn-identity.json` response. The Lambda configuration could not be retrieved successfully, so the deployed function-to-role attachment is not independently confirmed.
 
-The source-only handler operations in section 1 are a separate evidence category: source inspection, not an executed session. The `fn-review` session is the only session used for the permission results in this report. No Lambda invocation is evidenced here.
+The source-only handler operations in section 1 are a separate evidence category: source inspection, not an executed session. The `fn-review` and `reach` permission tests are separate assumed-role sessions. No Lambda invocation is evidenced here.
 
 ## 1. Source-only baseline
 
@@ -33,7 +33,7 @@ Reading `3-needed_calls.md` and `~/marlowe-package/order_processor/handler.py` g
 | 39 | `s3:PutObject` | Inside the loop, for each received message after fetching the order document. |
 | 42 | `sqs:DeleteMessage` | Inside the loop, for each received message after processing. |
 
-These seven entries describe source code only. They are not the `fn-review` test calls, and this report does not claim that the handler was invoked during those tests.
+These seven entries describe source code only. They are not the `fn-review` or `reach` test calls, and this report does not claim that the handler was invoked during those tests.
 
 ## 2. Out-of-code inventory calls under `fn-review`
 
@@ -50,14 +50,26 @@ Each request below was issued using the `fn-review` session identified above. Th
 
 The exact demonstrated out-of-code set is six accepted actions: `s3:ListAllMyBuckets`, `secretsmanager:ListSecrets`, `sqs:ListQueues`, `iam:ListUsers`, `iam:GetAccountAuthorizationDetails`, and `dynamodb:ListTables`. This is not a claim that all permissions in the role were enumerated.
 
-## 3. Measured gap
+## 3. Independent three-call recheck under `reach`
 
-The handler source contains **7** distinct provider operations across **4** services. The `fn-review` test session accepted **6** additional, out-of-code inventory actions across **5** service families. The sets do not overlap. This is a measured lower bound of six additional accepted actions, not a statement that every role grant was tested.
+A separate temporary session was created with `aws --profile inst sts assume-role --role-arn arn:aws:iam::500100200300:role/marlowe-order-processor-role --role-session-name reach`. The saved STS response identified the resulting session as `arn:aws:sts::500100200300:assumed-role/marlowe-order-processor-role/reach`. Using that session, the following additional read-only calls were accepted:
+
+| Action | Exact request | Observed response |
+|---|---|---|
+| `iam:ListUsers` | `aws --profile fn iam list-users --query 'Users[].UserName' --output json` | `appsec-reviewer`, `marlowe-trail-writer`, `metadata-minter`, `function-role-key`. |
+| `iam:GetAccountAuthorizationDetails` | `aws --profile fn iam get-account-authorization-details --filter Role --query 'RoleDetailList[].RoleName' --output json` | `marlowe-web-instance-role`, `marlowe-order-processor-role`; the request used the `Role` filter. |
+| `secretsmanager:ListSecrets` | `aws --profile fn secretsmanager list-secrets --query 'SecretList[].Name' --output json` | `marlowe/stripe-webhook-signing`; only the name was returned, not the secret value. |
+
+These results belong to `reach`, not `fn-review`. They independently confirm three accepted inventory actions in another session of the same role. The union of demonstrated actions remains six; this recheck adds no new action beyond the original six.
+
+## 4. Measured gap
+
+The handler source contains **7** distinct provider operations across **4** services. The `fn-review` test session accepted **6** additional, out-of-code inventory actions across **5** service families. The `reach` session independently repeated three of those accepted actions. The source operations and out-of-code actions do not overlap. This is a measured lower bound of six additional accepted actions, not a statement that every role grant was tested.
 
 No write operation was tested. In particular, there is no result here for `s3:PutObject`, `dynamodb:PutItem`, or `sqs:DeleteMessage`; their presence in the handler source does not prove this session successfully executed them. Likewise, the successful list operations do not establish administrator access or any untested permission.
 
-## 4. Identity and access boundary
+## 5. Identity and access boundary
 
 The STS response identifies the credentials used for the six manual tests as `arn:aws:sts::500100200300:assumed-role/marlowe-order-processor-role/fn-review` in account `500100200300`. The six results prove that this specific assumed-role session was accepted for those exact inventory calls at `http://127.0.0.1:4566`, the configured lab account endpoint. They do not establish access to any untested action or resource.
 
-The Lambda configuration could not be retrieved because the API returned `SignatureDoesNotMatch`. The deployed function's role attachment is therefore unverified. This report does not claim that the `fn-review` credentials came from a Lambda invocation, that handler code executed with them, or that the deployed function has the demonstrated session's reach. The seven handler calls in section 1 remain source observations; the six calls in section 2 remain manual tests under `fn-review`.
+The Lambda configuration could not be retrieved because the API returned `SignatureDoesNotMatch`. The deployed function's role attachment is therefore unverified. This report does not claim that the `fn-review` or `reach` credentials came from a Lambda invocation, that handler code executed with them, or that the deployed function has either session's demonstrated reach. The seven handler calls in section 1 remain source observations; the six calls in section 2 are manual tests under `fn-review`; the three calls in section 3 are a separate manual recheck under `reach`.
