@@ -1,0 +1,23 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "DenyExposedReportingObjectRead",
+      "Effect": "Deny",
+      "Principal": {
+        "AWS": "arn:aws:iam::734112396500:user/reporting-role-key"
+      },
+      "Action": "s3:GetObject",
+      "Resource": "arn:aws:s3:::alderbrook-phi-records-ab7f3a/*"
+    },
+    {
+      "Sid": "DenyExposedReportingBucketList",
+      "Effect": "Deny",
+      "Principal": {
+        "AWS": "arn:aws:iam::734112396500:user/reporting-role-key"
+      },
+      "Action": "s3:ListBucket",
+      "Resource": "arn:aws:s3:::alderbrook-phi-records-ab7f3a"
+    }
+  ]
+}

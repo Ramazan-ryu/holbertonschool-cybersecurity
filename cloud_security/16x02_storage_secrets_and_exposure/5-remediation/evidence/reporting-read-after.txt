@@ -1,0 +1,6 @@
+Command: aws s3api get-object --bucket alderbrook-phi-records-ab7f3a --key records/patients-2026.ndjson /dev/null
+Caller: arn:aws:iam::734112396500:user/reporting-role-key
+Bucket BPA: all four flags set false by a successful PutBucketPublicAccessBlock immediately before this test
+Result: An error occurred (403) when calling the GetObject operation: Forbidden
+aws_exit_status=254
+Response request ID: not returned by the shim

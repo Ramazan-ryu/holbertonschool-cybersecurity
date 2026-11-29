@@ -1,0 +1,3 @@
+Search: local CloudTrail JSON.GZ files for S3 eventName ListBuckets where userIdentity.arn is arn:aws:iam::734112396500:user/reporting-role-key
+Result: no matching events returned
+Limit: absence from this local archive does not prove that no event exists elsewhere or that the operation never succeeded

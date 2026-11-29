@@ -1,0 +1,6 @@
+{
+  "ContentLength": 6625,
+  "ServerSideEncryption": "aws:kms",
+  "SSEKMSKeyId": "alias/alderbrook-phi",
+  "BodyDestination": "/dev/null"
+}

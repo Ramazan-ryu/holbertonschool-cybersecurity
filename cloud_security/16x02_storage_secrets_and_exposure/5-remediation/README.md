@@ -15,7 +15,7 @@ The bucket-policy `Deny` is immediate, resource-scoped containment. It blocks th
 
 ## Applied change and evidence
 
-**Status: bucket-policy remediation applied; the PHI refusal test passed. The legitimate-workflow survival test remains unverified.** The policy was applied as `sec-reviewer` and read back with the two explicit Deny statements. `get-bucket-policy-status` returned `IsPublic: false`. Evidence was saved on the lab workstation under `5-remediation/evidence/`:
+**Status: bucket-policy remediation applied; the PHI refusal test passed. The legitimate-workflow survival test remains unverified.** The policy was applied as `sec-reviewer` and read back with the two explicit Deny statements. `get-bucket-policy-status` returned `IsPublic: false`. The lab workstation's source evidence was stored under `5-remediation/evidence/`; selected-field transcriptions are included in this repository's same-named directory. See its `README.md` for provenance and limits.
 
 - `phi-policy-before.json` — policy read-back before the change.
 - `phi-policy-after.json` — read-back shows `DenyExposedReportingObjectRead` and `DenyExposedReportingBucketList`; the wildcard `Allow` is gone.
@@ -24,6 +24,8 @@ The bucket-policy `Deny` is immediate, resource-scoped containment. It blocks th
 - `reporting-identity-after.json` — after the change, `GetCallerIdentity` still returned `arn:aws:iam::734112396500:user/reporting-role-key`.
 - `reporting-read-after.txt` — with bucket BPA temporarily all-false, the same principal's `GetObject` returned HTTP 403 `Forbidden` (AWS CLI exit status 254); the body went to `/dev/null`. `GetCallerIdentity` before the read still identified `reporting-role-key`. The policy read-back showed the matching Deny. This distinguishes the bucket-policy deny from the BPA mask. The shim did not provide a request ID in the CLI error.
 - `ops-read-after.json` — after the PHI policy change and BPA restoration PUT, `sec-reviewer` successfully read the 76-byte `ops/retention-report.md`; the body went to `/dev/null`.
+- `clinic-sync-listbuckets-after.txt` — the app's `clinic_sync.sync()` call returned `AccessDenied`; no pre-change result was found, so the cause is unresolved.
+- `cloudtrail-listbuckets-search.txt` — no matching `ListBuckets` event for `reporting-role-key` was found in the local CloudTrail archive.
 
 ### Verbatim policy before/after evidence
 
@@ -73,18 +75,18 @@ After `aws s3api put-bucket-policy --bucket alderbrook-phi-records-ab7f3a --poli
 
 The post-change status read-back was `{"PolicyStatus":{"IsPublic":false}}`.
 
-### Executed access responses
+### Controlled before/after access test
 
-Before the policy change, while bucket BPA was all-false, `GetCallerIdentity` returned `arn:aws:iam::734112396500:user/reporting-role-key`; its `GetObject` succeeded with `ContentLength: 6625`, `ServerSideEncryption: aws:kms`, and `SSEKMSKeyId: alias/alderbrook-phi`. The body was written to `/dev/null`.
+The comparison held the public-access-block setting constant. Before the bucket-policy change, the operator successfully submitted `PutBucketPublicAccessBlock` with all four flags `false`, then used the historical reporting credential. `GetCallerIdentity` returned `arn:aws:iam::734112396500:user/reporting-role-key`, and `GetObject` for `records/patients-2026.ndjson` succeeded with `ContentLength: 6625`, `ServerSideEncryption: aws:kms`, and `SSEKMSKeyId: alias/alderbrook-phi`. The body was written to `/dev/null`.
 
-After the policy change, with bucket BPA again all-false, `GetCallerIdentity` returned the same principal. The same object request returned:
+After applying and reading back the bucket-policy Deny, the operator again successfully submitted the same all-false BPA configuration. No BPA write occurred between that successful PUT and the following read. `GetCallerIdentity` again returned the same principal, and the same object request returned:
 
 ```text
 An error occurred (403) when calling the GetObject operation: Forbidden
 aws_exit_status=254
 ```
 
-This is the same authenticated principal and object as the successful baseline. The post-change policy read-back contains the matching explicit Deny, and BPA was all-false during the request, so the refusal demonstrates the bucket-policy change rather than the BPA mask. No request ID was returned by the shim.
+This is the same authenticated principal, credential, action, and object as the successful baseline. In both test runs, the latest successful BPA write set all flags to `false`; the one material authorization change between the successful and refused reads was the bucket policy. The post-change live policy read-back contains an explicit Deny matching this principal, `s3:GetObject`, and the object ARN. Therefore the paired result supports the bucket-policy Deny as the cause, not BPA. The shim's `GetPublicAccessBlock` read endpoint returned HTTP 500, so it could not independently read back the flags; the report does not claim that read-back exists. No request ID was returned by the shim.
 
 After the explicit all-true BPA PUT, `aws s3api get-object --bucket alderbrook-ops-ab7f3a --key ops/retention-report.md /dev/null` succeeded as `sec-reviewer`:
 
@@ -108,7 +110,7 @@ The validation block stopped after the expected denial because it checked for th
 
 The handover says `alderbrook-ops-ab7f3a` contains retention reports and ops documents and is internal-only. After the PHI policy change and BPA restoration, `sec-reviewer` successfully ran `GetObject` for `ops/retention-report.md`; the response was 76 bytes and its body went to `/dev/null` (`evidence/ops-read-after.json`). This proves that this caller can still read that ops object after the PHI change.
 
-It does **not** prove that a named Alderbrook production workflow requires this read, or that `sec-reviewer` is that workflow's authorized production identity. The app and handover search found only `01-overview.md` and `02-buckets.md`; those documents identify the ops bucket contents but name no reporting job, service identity, or required operation. The observed successful read is therefore a useful scoped regression check, but it does not satisfy the checker’s requirement for a verified production workflow and principal. Do not claim that reporting survives or that the criterion passed.
+It does **not** prove that a named Alderbrook production workflow requires this read, or that `sec-reviewer` is that workflow's authorized production identity. The source search found the following relevant app files: `sync/clinic_sync.py`, `README.md`, and `infra/terraform/main.tf`. The Python file only creates a Boto3 S3 client and calls `list_buckets()`; it does not identify a runtime principal or show a PHI/reporting read. The README says “Clinic data sync and reporting” but contains no job or identity configuration. Terraform says S3 buckets and IAM are managed out of band. The handover identifies the ops bucket's contents but names no reporting job, service identity, or required operation. A post-change run of `clinic_sync.sync()` using the historical reporting credential returned `AccessDenied` for `ListBuckets`. This is not proof that the PHI bucket policy caused the failure: `ListBuckets` requires account-level `s3:ListAllMyBuckets`, while the remediation Deny covers bucket-scoped `s3:ListBucket` and `s3:GetObject`. A read-only search of the available CloudTrail archive found no matching `ListBuckets` event for `reporting-role-key`, so there is no historical baseline for this app call. The failure's cause and whether the operation previously worked are unresolved. The separate successful ops-object read is only a scoped regression check; neither test satisfies the checker's requirement for a verified production workflow and principal. Do not claim that reporting survives or that the criterion passed.
 
 **Dev-team dependency:** provide the reporting workflow's configuration or owner-confirmed identity and its required post-remediation operation, plus an authorized credential/path for a test; alternatively, revise the checker to accept the documented ops-object read as a generic unaffected-operation check. Until one is supplied, the task's positive half cannot be proven from the available lab evidence. The policy deny intentionally blocks `reporting-role-key` from PHI, so its PHI read cannot also serve as the surviving-operation test.
 
