@@ -21,25 +21,25 @@ The trust policy for `arn:aws:iam::418274630117:role/ashford-deploy-pipeline` co
 
 The provider is the registered OIDC provider `token.actions.githubusercontent.example` in account `418274630117`. The action is `sts:AssumeRoleWithWebIdentity`. The only condition operator is `StringEquals`; its only key is the provider's `aud` claim, and its required value is exactly `sts.amazonaws.com`.
 
-## Exact admitted set
+## Exact admitted external identities
 
-Let `T` be the set of tokens actually issued by this registered provider that AWS validates as authentic and unexpired. The trust admits exactly:
+Let `T(P)` be the tokens actually issued by the registered provider `P` that AWS validates as authentic and unexpired. Let `claims(t)` mean the external identity claims present in token `t`. The full admitted identity set is:
 
 ```text
-A = { t in T | t.aud equals "sts.amazonaws.com" }
+I = { claims(t) | t in T(P) and t.aud = "sts.amazonaws.com" }
 ```
 
-In words: every authentic, unexpired token that this provider actually issues with the exact audience `sts.amazonaws.com` satisfies the trust statement. No other claim is tested by this statement.
+Every member of `I` has issuer `iss` equal to the registered provider `token.actions.githubusercontent.example` and audience `aud` exactly equal to `sts.amazonaws.com`. Its `sub`, `repository`, `repository_owner`, `repository_id`, `ref`, `workflow`, and `environment` fields have whatever values they have in that actual provider-issued token. This trust statement does not compare any of those fields with an Ashford value. Thus every actual provider-issued and AWS-validated identity tuple with the required audience is admitted, and no tuple from another issuer or with a different audience is admitted by this statement.
 
-Therefore, for every token in `A`, the trust places no additional restriction on its `sub`, `repository`, `repository_owner`, `repository_id`, `ref`, `workflow`, or `environment` claim. It does not bind the role to an Ashford repository, an Ashford owner, a protected branch, a particular workflow, or a production environment. Any of those values can accompany an admitted token if the provider actually issues that valid token with the required audience. This defines the full set without claiming that every mathematically possible combination of claims exists.
+This is the exact set over identities the provider actually issues. It is not a Cartesian product of every imaginable repository, owner, branch, workflow, and environment value: a claim tuple is included only when it occurs in a valid token actually issued by `P` with the required audience. There is no repository, subject, branch, workflow, or environment allowlist in this trust statement.
 
 ## Likely intent and the gap
 
-Likely intended workload, inferred from the role name: an Ashford production deployment job in its build pipeline. That is an inference about purpose, not a condition in the trust document.
+Assessment inference: the role name suggests its intended workload is Ashford's protected production deployment pipeline. That is a likely purpose, not an identity condition in the trust policy.
 
-The repository evidence available for this task contains no CI workflow configuration that establishes the literal repository owner, repository name, protected branch, workflow file, or production environment. I therefore cannot state a verified intended `sub` value. The intended workload must remain separate from the exact admitted set above; it does not narrow that set.
+The supplied repository has no CI workflow configuration that establishes a literal owner, repository, protected branch, workflow file, or production environment. Those values therefore remain unknown assumptions about the intended workload. They do not narrow `I`: the actual trust does not compare `sub`, repository, ref, workflow, or environment with them.
 
-The security gap is that the trust checks provider and audience but does not check which workload the token represents. Other repositories, owners, refs, workflows, or environments are also admitted whenever the provider actually issues a valid token for them with the required audience. The finding is this missing identity binding, not a claim that every conceivable external identity exists or can obtain a token.
+The gap is the difference between one likely intended Ashford deployment identity and the full set `I`. Any other identity tuple the provider actually issues with the same required audience is also admitted, including tuples for other repositories, owners, refs, workflows, and environments where such tokens are actually issued. This does not claim that every conceivable external identity can obtain a token.
 
 ## What an admitted session can reach
 
