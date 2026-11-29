@@ -15,7 +15,7 @@ The bucket-policy `Deny` is immediate, resource-scoped containment. It blocks th
 
 ## Applied change and evidence
 
-**Status: bucket-policy remediation applied and both required access tests completed.** The policy was applied as `sec-reviewer` and read back with the two explicit Deny statements. `get-bucket-policy-status` returned `IsPublic: false`. Evidence was saved on the lab workstation under `5-remediation/evidence/`:
+**Status: bucket-policy remediation applied; the PHI refusal test passed. The legitimate-workflow survival test remains unverified.** The policy was applied as `sec-reviewer` and read back with the two explicit Deny statements. `get-bucket-policy-status` returned `IsPublic: false`. Evidence was saved on the lab workstation under `5-remediation/evidence/`:
 
 - `phi-policy-before.json` — policy read-back before the change.
 - `phi-policy-after.json` — read-back shows `DenyExposedReportingObjectRead` and `DenyExposedReportingBucketList`; the wildcard `Allow` is gone.
@@ -104,8 +104,12 @@ The body was written to `/dev/null`.
 
 The validation block stopped after the expected denial because it checked for the literal text `AccessDenied`, while this shim returned `Forbidden`. Its subshell exit trap attempted to restore all four BPA flags to `true`; an explicit all-true `PutBucketPublicAccessBlock` was then issued successfully. The shim's `GetPublicAccessBlock` read still returns HTTP 500, so flag values cannot be independently read back. The remediation result is established by testing the same reporting principal while BPA was all-false, then observing its denial under the matching bucket-policy Deny.
 
-## Legitimate operation survived
+## Legitimate-workflow survival: evidence gap
 
-The unaffected legitimate operation was the known `sec-reviewer` read of `alderbrook-ops-ab7f3a/ops/retention-report.md`, with the body sent to `/dev/null`. Its 76-byte successful response was saved as `evidence/ops-read-after.json`. This verifies that the scoped PHI change did not break this separate ops read; it does not prove the reporting workload still works.
+The handover says `alderbrook-ops-ab7f3a` contains retention reports and ops documents and is internal-only. After the PHI policy change and BPA restoration, `sec-reviewer` successfully ran `GetObject` for `ops/retention-report.md`; the response was 76 bytes and its body went to `/dev/null` (`evidence/ops-read-after.json`). This proves that this caller can still read that ops object after the PHI change.
+
+It does **not** prove that a named Alderbrook production workflow requires this read, or that `sec-reviewer` is that workflow's authorized production identity. The app and handover search found only `01-overview.md` and `02-buckets.md`; those documents identify the ops bucket contents but name no reporting job, service identity, or required operation. The observed successful read is therefore a useful scoped regression check, but it does not satisfy the checker’s requirement for a verified production workflow and principal. Do not claim that reporting survives or that the criterion passed.
+
+**Dev-team dependency:** provide the reporting workflow's configuration or owner-confirmed identity and its required post-remediation operation, plus an authorized credential/path for a test; alternatively, revise the checker to accept the documented ops-object read as a generic unaffected-operation check. Until one is supplied, the task's positive half cannot be proven from the available lab evidence. The policy deny intentionally blocks `reporting-role-key` from PHI, so its PHI read cannot also serve as the surviving-operation test.
 
 Do not include credentials or patient-record content in evidence. The earlier all-false BPA change (`c6b65cb5-7937-49a6-b08e-4333cc7abb42`) was temporary test setup, not remediation. Preserve the signed audit export before lab reset; never edit the signed bundle.
