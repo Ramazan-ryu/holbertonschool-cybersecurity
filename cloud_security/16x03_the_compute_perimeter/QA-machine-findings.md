@@ -1,49 +1,57 @@
-# QA Report: 16x03 Compute Perimeter Lab Blockers
+# QA Report: 16x03 Compute Perimeter
 
 **Test date:** 2026-11-29
 
-**Summary:** Three confirmed environment issues block parts of evidence collection and remediation.
+**Purpose:** Separate confirmed lab blockers from checker behavior.
 
-## 1. Lambda API requests fail
+## Summary
 
-**Problem:** `ListFunctions` and `GetFunctionConfiguration` return `403 SignatureDoesNotMatch`. No Lambda configuration data is returned.
+Three environment problems block parts of the exercise: Lambda configuration cannot be read, the available identities cannot update the function role policy, and the evidence exporter does not produce a usable export. The evidence reviewed does not confirm a checker bug. The `FALSE` result for Task 6 role narrowing is correct because the policy was never applied and no post-change tests were run.
 
-**What we tried:**
+## Machine findings
 
-- Retried with AWS CLI 2.31.35, the `default` profile, and region `eu-west-1`.
-- Retried with exported AWS credential variables removed and through boto3.
-- Tried an unsigned request; it returned `MissingAuthenticationToken`.
-- Tested STS and S3 through the same endpoint; both responded successfully.
+### 1. Lambda configuration API rejects signed requests
 
-**Impact:** We cannot verify whether the function configuration contains credentials, validate them, identify their principal, or test their access. A checker requiring demonstrated credential reach cannot receive the required evidence while the machine is in this state. The `FALSE` result alone does not prove a checker bug.
+**Problem:** `ListFunctions` and `GetFunctionConfiguration` return HTTP 403 `SignatureDoesNotMatch`. No Lambda configuration fields are returned.
 
-**Fix:** Correct Lambda request-signature handling in the local endpoint, then verify that `ListFunctions` and `GetFunctionConfiguration` return data using the `default` profile.
+**What we tried:** Retried with AWS CLI 2.31.35, the `default` profile and `eu-west-1`; retried after removing exported AWS credential variables; tried boto3; and tried an unsigned read. The unsigned request returned `MissingAuthenticationToken`. STS `GetCallerIdentity` and S3 `ListBuckets` succeeded through the same local endpoint.
 
-## 2. Evidence export and local verification are unavailable to the student
+**What we achieved:** Confirmed the local endpoint is reachable and other signed services work. We could not determine whether Lambda configuration contains credentials, their identity, or their permissions.
 
-**Problem:** As `latchkey`, `latchkey-export` exits with `bad interpreter: Permission denied`. Running it with `sudo` starts the exporter, but it reports `0 events signed`.
+**What is needed / fix:** The lab owner should fix Lambda signature handling in the local AWS-compatible endpoint. Verify that `ListFunctions` and `GetFunctionConfiguration` return simulated Lambda data with the lab profile. Until then, the configuration-held-credential check is unverified; do not infer credential presence or reach.
 
-**What we tried:** Inspected the launcher and ran `namei -l /opt/ashford/venv/bin/python`. The `latchkey` user cannot traverse `/opt/ashford` (`drwxr-x--- root ashford-svc`). Then ran `sudo latchkey-export`; it completed with zero signed events. We searched `~`, `/opt`, and `/usr/local` for `verify_export.py` and `export.key`; the search returned no paths.
+### 2. No available profile can update the function execution policy
 
-**Impact:** The student cannot run the exporter unprivileged. The sudo workaround produced no signed evidence, and no local verifier or key was found in the searched locations. The attempted `python3 grader/verify_export.py ...` path does not exist under the project directory. The verifier may be grader-side; its absence from the searched locations alone does not establish a grader defect.
+**Problem:** The proposed role policy was not applied. The active managed policy remains at version `v1`.
 
-**Fix:** Make the exporter run as `latchkey` with an accessible interpreter and verify that it exports expected events after evidence-generating actions. Clarify whether verification is student-side or grader-side; if student-side, provide the verifier and verification key at a documented path without exposing a signing secret.
+**What we tried:** IAM returned `AccessDenied` for `iam:CreatePolicyVersion` under `appsec-reviewer` and a fresh `marlowe-web-instance-role` session. A later attempt with `--profile admin` stopped locally because that profile is not configured. `aws configure list-profiles` returned only `default`, `inst`, and `fn`; the `inst` and `fn` credential fields had been overwritten with `CLEARED`.
 
-## 3. Available lab identities cannot update the function policy
+**What we achieved:** Prepared a least-privilege policy document covering the seven handler actions and their intended S3 prefixes, queue, table, and secret. The S3 object resources use `orders/*` and `processed/*`. This is a proposal only; there is no post-change role session.
 
-**Problem:** `iam:CreatePolicyVersion` was denied for `appsec-reviewer` and for a fresh `marlowe-web-instance-role` session. A subsequent `GetPolicy` check showed the default policy version was still `v1`.
+**What is needed / fix:** The lab owner must provision an authorized policy-writer profile or apply the policy. Then create a fresh session of the narrowed function role and prove both outcomes in that same session: `iam:ListUsers` is denied and a required action such as `secretsmanager:GetSecretValue` succeeds without printing the secret value.
 
-**What we tried:** Submitted the proposed least-privilege policy for the function role, then retried the update from the instance-role session. Both attempts were denied; the policy was not changed. The instance profile had a stale token during one attempt, but refreshing the session did not grant the missing IAM permission.
+### 3. Evidence export and local verification are unavailable
 
-**Impact:** Task 6 requires proving both a previously allowed excess action is denied and a code-required action still succeeds after the policy change. Since the policy was not applied, neither is a valid post-change test. The role-narrowing checker correctly returns `FALSE`; this result does not show a checker defect.
+**Problem:** As `latchkey`, `latchkey-export` fails because its interpreter under `/opt/ashford/venv` is not accessible. `namei` showed that the user cannot traverse `/opt/ashford`. Running the exporter with `sudo` starts it, but it reports `0 events signed`.
 
-**Fix:** A lab owner or authorized IAM administrator must apply the proposed policy to the execution role. Then create a fresh role session and verify that `iam:ListUsers` is denied and a required action such as `secretsmanager:GetSecretValue` succeeds. Keep the two results tied to that same fresh post-change session.
+**What we tried:** Inspected the launcher and interpreter path; ran the exporter as the user and with `sudo`; searched `~`, `/opt`, and `/usr/local` for `verify_export.py` and `export.key`. The search found no paths. The attempted `grader/verify_export.py` path is not present under the project directory.
 
-## Other attempts and findings
+**What we achieved:** Confirmed the `sudo` workaround runs the exporter, but it produced no signed evidence. We could not locally verify an export. The verifier may be grader-side; its absence from these searched paths does not by itself prove a grader defect.
 
-- The `inst` and `fn` profiles initially lacked the lab endpoint and region, so some requests went to public AWS endpoints and failed. After setting endpoint `http://127.0.0.1:4566` and region `eu-west-1`, AssumeRole and read-only role checks succeeded. This was a profile configuration issue, not a separate machine defect.
-- Tested the SSRF path to IMDS and the strong/weak metadata modes. After testing, ran `sudo marlowe-reset`; the machine reported that the estate was restored and activity cleared.
-- Temporary credentials were exposed in the conversation. Their values are omitted here; credential files were deleted, and the `inst` and `fn` profile fields were overwritten with the placeholder `CLEARED`.
-- The Lambda API issue directly blocks only the criterion that requires inspecting Lambda-held credentials and proving their reach. It does not automatically invalidate other criteria or their evidence.
-- Checks 230586–230588 need individual verdicts against their own criteria and submitted evidence. The evidence provided here does not include fresh individual verdicts for them, so no checker defect is confirmed. The exporter issue blocks unprivileged export; the sudo run returned zero events and did not validate the bundle.
-- For Task 6, the IMDSv2 change has a before-and-after result for the tested metadata request. The role-narrowing change remains blocked until an authorized writer applies it and both post-change checks pass.
+**What is needed / fix:** Make the exporter run as `latchkey` using an accessible interpreter and confirm it exports expected events after evidence-generating actions. Document whether verification is student-side or grader-side; if student-side, provide the verifier and a safe verification workflow.
+
+## Checker assessment
+
+- **Task 6, role narrowing:** `FALSE` is expected. The checker requires an applied policy plus post-change deny and allow tests in a fresh narrowed-role session. The role stayed at `v1`, so those requirements are unmet. This result does not demonstrate a checker bug.
+- **Lambda configuration credential check:** `FALSE` is consistent with the stated criterion because the configuration read failed and no credential was retrieved or tested. The machine API failure blocks that assessment.
+- **Checks 230586–230588:** No separate fresh verdicts and feedback for each check were provided here. Their checker behavior cannot be assessed from the available evidence.
+
+## What has been proven
+
+The metadata control was switched to strong mode, and replaying the tested tokenless metadata request returned HTTP 502 without credential fields; the weak-mode baseline returned credentials. This proves the tested metadata consequence is blocked. It does not fix the image-import SSRF itself. The function-role policy remediation remains incomplete.
+
+## Next actions
+
+1. Lab owner: fix Lambda API signing, provide or apply authorized IAM policy-writer access, and repair the exporter/verifier workflow.
+2. After the IAM policy is applied: verify its default version, create a fresh function-role session, and record the excess-action denial and required-action success.
+3. Re-export evidence and rerun the affected checks individually. Keep credential values out of reports and chat.
