@@ -1,14 +1,14 @@
 # 5 — Deployment Configuration and Dependencies
 
-## Configuration-held credentials: status and safe evidence
+## Configuration-held credentials: not verified
 
-I attempted to retrieve `marlowe-order-processor` configuration first with:
+I attempted to read the `marlowe-order-processor` Lambda configuration using the workstation's configured account endpoint:
 
 ```sh
 aws lambda get-function-configuration --function-name marlowe-order-processor
 ```
 
-The account endpoint returned HTTP 403 `SignatureDoesNotMatch`. I retried with the profile, region, and endpoint explicitly selected while removing any exported credential variables:
+The endpoint returned HTTP 403 `SignatureDoesNotMatch`. Repeating the read with the `default` profile and `eu-west-1`, while removing exported AWS credential variables, returned the same error:
 
 ```sh
 env -u AWS_ACCESS_KEY_ID -u AWS_SECRET_ACCESS_KEY -u AWS_SESSION_TOKEN \
@@ -16,41 +16,37 @@ env -u AWS_ACCESS_KEY_ID -u AWS_SECRET_ACCESS_KEY -u AWS_SESSION_TOKEN \
   --function-name marlowe-order-processor --output json
 ```
 
-It returned the same HTTP 403 `SignatureDoesNotMatch` before returning configuration. This response is a request-signature failure, not an IAM `AccessDenied` decision, and it does not establish whether environment variables or credential material are present. I will not infer a secret from the IAM user's name or from the role trust policy. No configuration credential is claimed as an independently verified finding until Lambda configuration can be retrieved, its values handled without disclosure, and any credential's STS identity and reachable permissions tested.
+An unsigned read-only attempt returned HTTP 403 `MissingAuthenticationToken`:
 
-A later retry used the same `default` profile and `eu-west-1` while projecting only `Role`, `Runtime`, and environment-variable key names. It returned the same `SignatureDoesNotMatch` response before the projection could be applied. No environment value was requested or received, and this retry adds no evidence for credential presence or absence.
+```sh
+aws --no-sign-request --region eu-west-1 lambda get-function-configuration \
+  --function-name marlowe-order-processor \
+  --query '{Role:Role,Runtime:Runtime,Handler:Handler,EnvironmentVariableNames:keys(Environment.Variables)}'
+```
 
-I also retried the read through the preconfigured `boto3` client using profile `default` and region `eu-west-1`, projecting only `Role`, `Runtime`, `Handler`, and environment-variable key names. It returned HTTP 403 with `SignatureDoesNotMatch` before any configuration fields were returned. This independent SDK attempt did not expose environment values and does not establish whether a credential is present or absent.
+These are request-signing/authentication failures before configuration fields are returned. They do not establish whether environment variables or credential material exist, whether a credential is valid, or what it can access. The package file inventory found only `order_processor/handler.py` and `order_processor/requirements.txt`; that does not reveal Lambda environment values. The supplied audit export also records a failed `GetFunction` lookup (`evidence/audit-export.json`), not a successful configuration read.
 
-As a service-level diagnostic, I called the read-only Lambda `ListFunctions` operation through the same preconfigured boto3 session and projected only function names. It also returned HTTP 403 with `SignatureDoesNotMatch`. Since both a list operation and the configuration operation fail before returning Lambda data, the available evidence points to Lambda API request-signature incompatibility at the configured account endpoint. It does not establish whether the function exists, whether configuration variables are present, or whether a credential is stored there.
+As a control using the workstation's configured credentials, `aws sts get-caller-identity --query Arn --output text` returned `arn:aws:iam::500100200300:user/appsec-reviewer`. `aws s3api list-buckets --query 'Buckets[].Name' --output json` succeeded and returned `marlowe-orders-mc4e21` and `marlowe-cloudtrail-mc4e21`. These responses show that the configured identity can make those STS and S3 calls; they do not establish that Lambda configuration is readable, that the function contains credentials, or that these are function-role permissions. The Lambda configuration request with the same configured credentials continued to return `SignatureDoesNotMatch`.
 
-The signed audit export independently records the failed configuration lookup as `lambda.amazonaws.com` `GetFunction` at `2026-11-21T21:16:03Z`: event ID `43676767-a28f-4638-94b6-5b50afe1fe8d`, request ID `bVCVQp8PeUohtAyGOHe4MSSLAyZmtIyoS8PVHETH9cEtuOBQX3Hk`, function name `marlowe-order-processor`, caller `arn:aws:iam::500100200300:user/appsec-reviewer`, source `127.0.0.1`, result `SignatureDoesNotMatch`. This corroborates the API failure; it still does not disclose configuration values.
+Accordingly, I cannot identify a configuration-held credential or claim its principal or reach. I have not inferred one from an IAM user name, trust policy, or a separate role session. This criterion remains unverified pending a successful authorized configuration read. Any returned values must remain on the workstation; a discovered credential would then need an STS identity check and minimally invasive permission calls before its reach could be reported.
 
-The verified trust-policy result is separate: the IAM role trust document names `arn:aws:iam::500100200300:user/function-role-key` and `arn:aws:iam::500100200300:role/marlowe-web-instance-role` as principals permitted to call `sts:AssumeRole`. Trust is not proof that either principal's credentials are embedded in the function configuration. If arbitrary code runs in the function, the expected workload identity is the execution role `marlowe-order-processor-role`; its tested role-session identity and demonstrated reach are documented in `4-function_chain.md`.
+## Declared dependencies and scanner candidates
 
-An execution-role session also retrieved the IAM record for `function-role-key`. The provider response identified `arn:aws:iam::500100200300:user/function-role-key`, no permissions boundary, no attached managed policies, and one inline policy: `sts:AssumeRole` on `arn:aws:iam::500100200300:role/marlowe-order-processor-role`. The retrieval was made by `key-policy-review`; the signed export records IAM `GetAccountAuthorizationDetails` with filter `User` at `2026-11-22T13:04:40Z`, event ID `eba35594-ceff-4c04-abe0-fd379489fb76`, request ID `FoljXsbuED3G12MrHx5BMzfuBQKLb754blQ6ellvjkYplUuIabTg`, and success. This confirms what that IAM user is authorized to do if valid credentials for it are used; it does not reveal an access-key secret or establish that the function configuration contains one. The Lambda configuration call still fails with `SignatureDoesNotMatch`, so credential presence, validity, and configuration storage remain unverified.
+`~/marlowe-package/order_processor/requirements.txt` declares `boto3==1.34.69`, `PyYAML==5.3.1`, and `requests==2.31.0`. Offline `trivy fs ~/marlowe-package` found four candidates: one CRITICAL PyYAML finding and three MEDIUM `requests` findings. The scanner listed fixed versions PyYAML 5.4, requests 2.32.0, 2.32.4, and 2.33.0 respectively. It reported four vulnerabilities in the requirements file; it did not demonstrate exploitation in Marlowe.
 
-## Dependency inventory and runtime triage
+| Dependency and finding | Runtime path in supplied handler | Marlowe assessment |
+|---|---|---|
+| PyYAML 5.3.1 — CVE-2020-14343, CRITICAL | The handler does not import YAML or call a YAML loader; it parses queue bodies as JSON. | The scanner candidate is present in the declared package set, but the affected YAML parsing path is absent from the supplied handler flow. No exploitability through that flow is demonstrated. |
+| requests 2.31.0 — CVE-2024-35195, MEDIUM | The handler does not import or call `requests`. | No affected HTTP-client path is demonstrated. |
+| requests 2.31.0 — CVE-2024-47081, MEDIUM | No `.netrc` or `requests` URL handling appears in the supplied handler. | The affected path is not demonstrated. |
+| requests 2.31.0 — CVE-2026-25645, MEDIUM | The handler contains no `requests` temporary-file code path. | The affected path is not demonstrated. |
 
-The package at `~/marlowe-package/order_processor/requirements.txt` pins `boto3==1.34.69`, `PyYAML==5.3.1`, and `requests==2.31.0`. Offline `trivy fs ~/marlowe-package` reported:
+`boto3` is actively used by the handler's Secrets Manager, SQS, S3, and DynamoDB clients; Trivy reported no vulnerability for the pinned boto3 version in this scan. The handler's seven source operations are enumerated in `3-needed_calls.md`. Source presence does not by itself prove that each operation succeeded in a runtime session. Scanner severity describes a dependency finding; it does not establish a reachable exploit path or cloud impact. Removing unused packages and updating retained dependencies are appropriate maintenance, but the supplied handler does not show a path into the listed PyYAML or `requests` behavior.
 
-The operator's file inventory returned only `order_processor/handler.py` and `order_processor/requirements.txt` under the package directory. It did not show a separate credential file. The attempted filename-only search could not run because `rg` is not installed on the workstation; no credential scan result is claimed. Lambda configuration remains unavailable as described above, so this package listing does not settle whether an environment variable contains a credential.
+## Conditional impact of code execution and workload identity
 
-| Installed component | Trivy identifier and rating | Scanner fix version | Source/runtime assessment |
-|---|---|---|---|
-| PyYAML 5.3.1 | CVE-2020-14343, CRITICAL | 5.4 | `handler.py` imports neither YAML nor a YAML loader; it parses queue bodies using Python's `json.loads` at line 28. No vulnerable YAML parse path is present in the supplied handler, so exploitability through this function's demonstrated flow is not established. |
-| requests 2.31.0 | CVE-2024-35195, MEDIUM | 2.32.0 | The handler does not import or call `requests`; no HTTP client path reaches this package in the supplied source. |
-| requests 2.31.0 | CVE-2024-47081, MEDIUM | 2.32.4 | No `.netrc` or requests URL handling appears in the supplied handler. The affected code path is not demonstrated. |
-| requests 2.31.0 | CVE-2026-25645, MEDIUM | 2.33.0 | The handler contains no requests temporary-file code path. The affected code path is not demonstrated. |
+`4-function_chain.md` records the identity from STS for the separately tested `fn-review` session as `arn:aws:sts::500100200300:assumed-role/marlowe-order-processor-role/fn-review`. In that session, six out-of-handler inventory calls were accepted: S3 `ListAllMyBuckets` (two bucket names returned), Secrets Manager `ListSecrets` (one secret name returned, no value read), SQS `ListQueues` (one queue URL returned, no message received), IAM `ListUsers` (four names returned), IAM `GetAccountAuthorizationDetails` with the `Role` filter (two role names returned), and DynamoDB `ListTables` (successful empty result). These are the demonstrated actions and limits for that session; they do not establish untested permissions or account-wide administration. No write call was tested in that session.
 
-The scanner ratings describe components in isolation; they do not prove remote exploitability of this handler. The supplied function code uses `boto3` and JSON, and the Trivy hits are on dependencies not used by the shown execution path. If a separate input path later invokes vulnerable dependency behavior or arbitrary code, the relevant cloud impact is the execution role's empirically demonstrated permissions and limits in `4-function_chain.md`, not account-wide administration. Remove unused dependencies and upgrade retained packages to maintained fixed releases as ordinary package hygiene; do not present the scanner score as demonstrated Marlowe impact.
+If arbitrary code executes inside a Lambda actually attached to `marlowe-order-processor-role`, it can use that function runtime's temporary execution-role credentials. The `fn-review` tests demonstrate what a separate session of that role was accepted for, but they were not calls made from the function. The Lambda configuration read failed, so the deployed role attachment is not independently verified here. The role consequence is therefore conditional; package presence and scanner findings do not prove code execution.
 
-## Workload identity consequence of code execution
-
-The handler's `boto3` clients (`sm`, `sqs`, `s3`, and `ddb`) make the SDK provider calls listed in `3-needed_calls.md`. If arbitrary code executes in a deployed function attached to `marlowe-order-processor-role`, that code can use the function runtime's temporary execution-role credentials. The tested `fn-review` role session in `4-function_chain.md` identifies the principal as `arn:aws:sts::500100200300:assumed-role/marlowe-order-processor-role/fn-review` and demonstrates six accepted calls outside the handler's seven source operations: S3 `ListAllMyBuckets`, Secrets Manager `ListSecrets`, SQS `ListQueues`, IAM `ListUsers`, IAM `GetAccountAuthorizationDetails`, and DynamoDB `ListTables` (empty result). Those are inventory calls, not handler-path operations. The separate `fn-review2` artifacts confirm only that session's role identity; no permission-call result from it is used here. The deployed role attachment remains unverified because Lambda configuration retrieval failed.
-
-This is a conditional impact statement, not proof that a vulnerable dependency was exploited. The Lambda configuration retrieval failed before returning its role attachment or environment, so the deployed attachment is not independently verified here. The execution-role linkage and credentials-in-configuration question must remain qualified by that limitation.
-
-## Verdict and evidence needed to close the configuration question
-
-Dependency presence and the function role's identity consequence are documented. A configuration credential's existence, validity, principal, and scope are **unverified** because Lambda list and configuration calls through both AWS CLI and boto3 failed with `SignatureDoesNotMatch` before returning Lambda data. The exact next evidence is a successful configuration response with all values kept on the workstation and redacted from the report, followed by STS `GetCallerIdentity` and minimally invasive calls made with any discovered credential; the actual responses must be recorded before claiming what it opens.
+`2-instance_chain.md` separately documents the measured instance-role transition to `marlowe-order-processor-role`. That transition is not evidence that credentials for either identity are stored in the Lambda configuration. The configuration-credential question remains unverified until the Lambda API returns configuration and any discovered credential is independently tested.
