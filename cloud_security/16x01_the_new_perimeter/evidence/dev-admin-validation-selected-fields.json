@@ -1,0 +1,50 @@
+{
+  "provenance": "Selected fields transcribed from the lab terminal output supplied for the November 29 validation. This is not a signed CloudTrail export.",
+  "startingIdentity": {
+    "Account": "418274630117",
+    "Arn": "arn:aws:iam::418274630117:user/reporting-analyst"
+  },
+  "readerRole": {
+    "policyDefaultBeforeTest": "v4",
+    "attachedPolicyArn": "arn:aws:iam::418274630117:policy/AshfordCrossAcctReaderAccess",
+    "sessionArn": "arn:aws:sts::418274630117:assumed-role/ashford-crossacct-reader/task2-reader-20261129202603"
+  },
+  "devRole": {
+    "sessionArn": "arn:aws:sts::418274630228:assumed-role/ashford-dev-maintenance/task2-dev-20261129202603",
+    "permissionsBoundary": null,
+    "trustPrincipal": "arn:aws:iam::418274630117:root",
+    "trustAction": "sts:AssumeRole",
+    "trustCondition": null,
+    "attachedPolicyArn": "arn:aws:iam::418274630228:policy/AshfordDevMaintenanceAdmin",
+    "policyVersion": "v1",
+    "policySid": "DevAdmin",
+    "policyEffect": "Allow",
+    "policyActionScope": "all AWS actions",
+    "policyResourceScope": "all resources",
+    "policyCondition": null
+  },
+  "testResources": {
+    "userArn": "arn:aws:iam::418274630228:user/task2admin2026031192",
+    "userCreateSucceeded": true,
+    "userDeleteSucceeded": true,
+    "roleArn": "arn:aws:iam::418274630228:role/task2proofrole2026031192",
+    "roleCreateSucceeded": true,
+    "roleDeleteSucceeded": true,
+    "roleHadAttachedPermissions": false
+  },
+  "cleanup": {
+    "readerPolicyDefaultRestored": "v1",
+    "terminalReportedTestResourcesDeleted": true
+  },
+  "cloudTrailSearch": {
+    "result": "No matching events for the November 29 reader session, dev session, test user, or test role were located.",
+    "onlyMatch": {
+      "eventTime": "2026-11-19T03:45:26Z",
+      "eventName": "CreatePolicyVersion",
+      "eventID": "7e9cf63c-2eff-4c1a-9f04-28fd2b7f7c4c",
+      "requestID": "5PHdUy4cwqWvHBGsUWrMGaPvnepeIMEiR2HPwJTuVJGh1IIynVl2",
+      "trailObject": "418274630117_CloudTrail_eu-west-1_20261119T0346Z_70fB56CA51C7fe8C.json.gz",
+      "note": "Older event; the archive records session esc and a denied CreateUser immediately after it. It does not verify the November 29 test."
+    }
+  }
+}
