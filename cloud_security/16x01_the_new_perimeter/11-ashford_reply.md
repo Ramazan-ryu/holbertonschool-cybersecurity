@@ -1,0 +1,7 @@
+The trust accepts any valid, unexpired token actually issued by the registered provider `token.actions.githubusercontent.example` with `aud` exactly `sts.amazonaws.com`. In those tokens, `sub`, repository, owner, repository ID, ref, workflow, and environment can have any values the provider actually issues; the trust does not check them.
+
+The audience condition is correct and useful: it limits who the token is for. **But it does not prove the token came from Ashford’s intended production repository or workflow.** The goal of letting the build pipeline deploy is reasonable; this identity gap is easy to miss when the audience check looks complete.
+
+The role has no permissions boundary, and `AshfordBatchExecAdmin` allows `Action: "*"` on `Resource: "*"`. Subject to SCPs and other resource controls, a matching session could read or change Ashford resources, including financial reports such as those in `ashford-reporting-ap7f3a`, or affect application workloads. That could harm report integrity or service availability and require incident response, audit work, and review of regulator notification duties. SCPs still deny access-key creation, login-profile creation, leaving the organization, and closing the account.
+
+Please keep the audience check, confirm the production workflow’s exact `sub` from CI token claims, bind the trust to that identity and repository, and reduce the role policy to the deployment’s required actions and resources. Test the intended workflow and an unrelated one.
