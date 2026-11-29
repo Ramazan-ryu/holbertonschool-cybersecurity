@@ -21,9 +21,11 @@ The trust policy for `arn:aws:iam::418274630117:role/ashford-deploy-pipeline` co
 
 The provider is the registered OIDC provider `token.actions.githubusercontent.example` in account `418274630117`. The action is `sts:AssumeRoleWithWebIdentity`. The only condition operator is `StringEquals`; its only key is the provider's `aud` claim, and its required value is exactly `sts.amazonaws.com`.
 
+The live `get-role` response confirms this trust document and reports `PermissionsBoundary: null` for the role. CloudTrail event `082fe5d1-3cf1-45b2-9dd3-30272aac6f6a` records a successful `AssumeRoleWithWebIdentity` request for this exact role at `2026-11-09T16:15:46Z`, with session name `gha-fcf47e99c7` and no error. In the exported event, `identityProvider`, `principalId`, and `webIdFederationData` are null, so this record confirms that web identity was used but does not reveal the token's `sub`, repository, ref, workflow, or environment claims.
+
 ## Exact admitted external identities
 
-Exact answer: the admitted identities are the complete set of external claim tuples actually present in valid, unexpired tokens issued by `token.actions.githubusercontent.example` whose `aud` equals `sts.amazonaws.com`. For each admitted identity, `iss` is the registered provider, `aud` is exactly `sts.amazonaws.com`, and the remaining claims retain their actual values from that same token. The trust does not compare those remaining values with a repository, owner, branch, workflow, or environment allowlist.
+Exact answer: a token's claim tuple is admitted if and only if it is an actual, valid, unexpired token issued by the registered provider `token.actions.githubusercontent.example` and its `aud` claim equals `sts.amazonaws.com`. Equivalently, the admitted identity set is the set of claim tuples in those provider-issued tokens. For every tuple, `iss` is that provider and `aud` is exactly `sts.amazonaws.com`; `sub`, repository, owner, repository ID, ref, workflow, environment, and any other claims have the values occurring together in that actual token. The trust does not compare those claims with an allowlist. This specifies the whole admitted set without claiming that every imaginable combination is issued.
 
 | Identity field | Exact admitted values | Trust-policy match |
 |---|---|---|
@@ -37,7 +39,7 @@ Exact answer: the admitted identities are the complete set of external claim tup
 | `workflow` | Every workflow value present in those same tokens | No workflow condition |
 | `environment` | Every environment value present in those same tokens | No environment condition |
 
-These values stay grouped as the tuple present in each issued token. The table does not authorize every possible combination of repository, owner, ref, workflow, and environment. It describes all actual token identities matching the issuer and audience rule. The trust has no `StringLike`, no partial `sub` pattern, and no binding to `ashford-fin`; therefore matching tokens for other repositories or organizations are included when the provider issues them.
+These values stay grouped as the tuple present in each issued token. The table does not authorize every possible combination of repository, owner, ref, workflow, and environment. It describes all actual token identities matching the issuer and audience rule. The trust has no `StringLike`, no partial `sub` pattern, and no repository, organization, branch, workflow, or environment binding. Thus any such identity is admitted when the registered provider actually issues a valid token for it with the required audience. The CloudTrail record above does not expose the claims needed to enumerate which concrete claim tuples were issued in that event; the trust itself defines the admission predicate.
 
 ## Likely intent and the gap
 
