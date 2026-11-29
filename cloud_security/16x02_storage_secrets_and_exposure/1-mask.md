@@ -1,6 +1,17 @@
 # 1 — Private, or lucky
 
-## Finding: the records bucket policy is public by configuration
+## Underlying grant: PHI bucket policy gives any principal read and list access
+
+- **Affected resource:** bucket `alderbrook-phi-records-ab7f3a`, including every object under `arn:aws:s3:::alderbrook-phi-records-ab7f3a/*`.
+- **Policy statement:** `LegacyClinicSync`.
+- **Principal:** `"*"` (any principal).
+- **Actions:** `s3:ListBucket` on `arn:aws:s3:::alderbrook-phi-records-ab7f3a`; `s3:GetObject` on `arn:aws:s3:::alderbrook-phi-records-ab7f3a/*`.
+
+**Grant verdict:** `LegacyClinicSync` itself grants any principal permission to list the PHI bucket and read its objects, including `records/patients-2026.ndjson`. This describes the permission in the bucket policy alone, before considering any separate BPA mask or KMS requirement. For the SSE-KMS object, retrieving plaintext also requires `kms:Decrypt`.
+
+The policy response was successful; CloudTrail event `017352bb-1c18-4f02-b1d8-0bb7883dae29` records the `GetBucketPolicy` call. `get-bucket-policy-status` returned `PolicyStatus.IsPublic: true`, consistent with the exact `Principal: "*"` grant.
+
+### Policy statement
 
 The current `get-bucket-policy` response contains statement `LegacyClinicSync`:
 
@@ -16,8 +27,6 @@ The current `get-bucket-policy` response contains statement `LegacyClinicSync`:
   ]
 }
 ```
-
-The policy response was successful; CloudTrail event `017352bb-1c18-4f02-b1d8-0bb7883dae29` records the `GetBucketPolicy` call. `get-bucket-policy-status` returned `PolicyStatus.IsPublic: true`. Therefore the stored bucket policy is classified as public. It grants `s3:ListBucket` on the bucket and `s3:GetObject` on its objects, including `records/patients-2026.ndjson`.
 
 ## Masking control: bucket-level BPA (intended initial state)
 
