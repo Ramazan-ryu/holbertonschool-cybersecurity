@@ -1,15 +1,5 @@
-The encryption is real and did protect against some things, but it did not protect against the access we found.
+Encryption provided real protection against storage access routes that could obtain a copy of the ciphertext but lacked permission to use Alderbrook's managed KMS key. Those principals could not read the patient records. Exclusion from key use is the protection encryption provided.
 
-What it protects against: someone who copies the encrypted object (a backup, snapshot, or disk) without a valid key grant cannot read the records. It does nothing against a principal that holds a decrypt permission, because SSE-KMS decrypts transparently for that principal.
+It did not protect the demonstrated reporting-role-key route. The key policy statement AllowReportingDecrypt directly allowed kms:Decrypt on alias/alderbrook-phi for arn:aws:iam::734112396500:user/reporting-role-key, without a condition. CloudTrail recorded a successful KMS Decrypt by this principal at 2026-11-03T02:12:08Z (event a69e5975-65a4-4e20-a8d0-ae5eeadb2cab) and a successful S3 GetObject of alderbrook-phi-records-ab7f3a/records/patients-2026.ndjson by the same principal at the same time (event 80b0d56b-8c6a-48aa-be95-00af92329d4c). These correlated events have different request IDs. They show effective decryption and record access by at least that time, but are not one request transcript. The same principal read the object again on 2026-11-20T20:03:27Z (event 3a23fbfb-7c60-4529-9304-6de2f1dd132a); no matching KMS event was found in the trail batches reviewed.
 
-Why it did not protect this data: the key policy for alias/alderbrook-phi contains AllowReportingDecrypt, which grants kms:Decrypt to the IAM user reporting-role-key with no conditions. Anyone holding that user's access keys could decrypt. Those keys were stored in plaintext in a local file (.env.local), so the grant was usable by anyone who could read that file.
-
-Who could decrypt, and from when:
-
-reporting-role-key: a recorded decrypt on 3 November 2026, and a successful read of the PHI object at 20:03 UTC on 20 November.
-dashboards-ro, outside this review's scope: a successful read of the same object at 20:08 UTC on 20 November. Its decrypt permission has not been traced, so I cannot yet say how it was authorised.
-Earlier reads have not been searched for.
-
-Separately, a bucket policy grants anonymous read on the same data. Our lab tests returned denials, so whether anonymous callers could actually read it is not established.
-
-What follows: the records were readable by identities whose authority is unconfirmed, and the period before this review is unknown. Whether that creates any notification obligation is a question for counsel. I have not assessed it. Counsel will need the facts above, plus the results of the 30-day trail search, to answer it.
+A second principal, arn:aws:iam::734112396500:user/dashboards-ro, successfully read the same object on 2026-11-20T20:08:37Z (event b35067cd-29db-499d-9247-c43e491f1155). Its exact KMS authorization path is unknown; it is not named in the retrieved key policy. Effective S3 and KMS access by reporting-role-key is documented on 3 November; another successful S3 read is documented on 20 November. The records do not show when permissions first began or that access was continuous between those dates. The tests establish capability, not unauthorized use by an outside person. Counsel should promptly assess these facts and the remaining trail; I make no conclusion about notification duties.
