@@ -23,23 +23,31 @@ The provider is the registered OIDC provider `token.actions.githubusercontent.ex
 
 ## Exact admitted external identities
 
-Let `T(P)` be the tokens actually issued by the registered provider `P` that AWS validates as authentic and unexpired. Let `claims(t)` mean the external identity claims present in token `t`. The full admitted identity set is:
+The trust admits exactly the following external identity tuples:
 
-```text
-I = { claims(t) | t in T(P) and t.aud = "sts.amazonaws.com" }
-```
+| Claim | Required value for admission | Effect of the trust statement |
+|---|---|---|
+| Issuer / `iss` | `token.actions.githubusercontent.example`, through provider ARN `arn:aws:iam::418274630117:oidc-provider/token.actions.githubusercontent.example` | Fixed to this registered provider. A different issuer does not match `Principal.Federated`. |
+| Audience / `aud` | `sts.amazonaws.com` | Must equal this exact string under `StringEquals`. A different audience does not match. |
+| Subject / `sub` | Any subject value actually present in an otherwise valid token issued by this provider with the required audience | No `sub` condition exists. It is not limited to `repo:ashford-fin/*` or to any other repository pattern. |
+| Repository / `repository` | Any value actually present in such a token | Not checked by this trust. |
+| Owner / `repository_owner` | Any value actually present in such a token | Not checked by this trust. |
+| Repository ID / `repository_id` | Any value actually present in such a token | Not checked by this trust. |
+| Ref / `ref` | Any value actually present in such a token | Not checked by this trust. |
+| Workflow / `workflow` | Any value actually present in such a token | Not checked by this trust. |
+| Environment / `environment` | Any value actually present in such a token | Not checked by this trust. |
 
-Every member of `I` has issuer `iss` equal to the registered provider `token.actions.githubusercontent.example` and audience `aud` exactly equal to `sts.amazonaws.com`. Its `sub`, `repository`, `repository_owner`, `repository_id`, `ref`, `workflow`, and `environment` fields have whatever values they have in that actual provider-issued token. This trust statement does not compare any of those fields with an Ashford value. Thus every actual provider-issued and AWS-validated identity tuple with the required audience is admitted, and no tuple from another issuer or with a different audience is admitted by this statement.
+In set form, let `P` be the registered provider and let `T(P)` contain only tokens it actually issues that AWS validates as authentic and unexpired. The admitted identities are all tuples `(iss, aud, sub, repository, repository_owner, repository_id, ref, workflow, environment, other claims present)` from `T(P)` where `iss` is `P` and `aud` equals `sts.amazonaws.com`. The remaining tuple fields keep their actual token values; the trust imposes no equality or pattern test on them.
 
-This is the exact set over identities the provider actually issues. It is not a Cartesian product of every imaginable repository, owner, branch, workflow, and environment value: a claim tuple is included only when it occurs in a valid token actually issued by `P` with the required audience. There is no repository, subject, branch, workflow, or environment allowlist in this trust statement.
+This names the complete provider-issued identity population admitted by the trust. It does not mean every possible repository, owner, ref, workflow, or environment combination exists: a tuple is in the set only if the provider actually issues that valid token. It also means the role is not limited to `ashford-fin`; any other repository or organization represented by a matching token is admitted when the provider issues it.
+
+The principal match is the exact registered OIDC provider ARN. The policy has no `StringLike` or other condition on `sub`, and no partial subject pattern that binds the role to `ashford-fin` or any other owner or repository. `StringEquals` applies only to the `aud` key and compares it to `sts.amazonaws.com` exactly.
 
 ## Likely intent and the gap
 
-Assessment inference: the role name suggests its intended workload is Ashford's protected production deployment pipeline. That is a likely purpose, not an identity condition in the trust policy.
+Assessment inference: the likely intended caller is Ashford's protected production deployment workflow, with a subject under `repo:ashford-fin/*`. This is an assumed intended scope, not a condition in the actual trust. The supplied repository has no CI workflow configuration that verifies the literal repository, branch, workflow, or environment values. Those values must not be treated as actual trust restrictions.
 
-The supplied repository has no CI workflow configuration that establishes a literal owner, repository, protected branch, workflow file, or production environment. Those values therefore remain unknown assumptions about the intended workload. They do not narrow `I`: the actual trust does not compare `sub`, repository, ref, workflow, or environment with them.
-
-The gap is the difference between one likely intended Ashford deployment identity and the full set `I`. Any other identity tuple the provider actually issues with the same required audience is also admitted, including tuples for other repositories, owners, refs, workflows, and environments where such tokens are actually issued. This does not claim that every conceivable external identity can obtain a token.
+The policy's actual subject scope remains any `sub` value on a matching provider-issued token. The gap is therefore the difference between the likely intended Ashford deployment workload and every other identity tuple in the exact set above. That includes other provider-issued repository and organization subjects, and any refs, workflows, or environments the provider actually issues with the required audience. No claim is made that every mathematically possible tuple exists.
 
 ## What an admitted session can reach
 
