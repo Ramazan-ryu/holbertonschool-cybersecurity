@@ -25,19 +25,28 @@ The live `get-role` response confirms this trust document and reports `Permissio
 
 ## Exact admitted external identities
 
-Exact answer: a token's claim tuple is admitted if and only if it is an actual, valid, unexpired token issued by the registered provider `token.actions.githubusercontent.example` and its `aud` claim equals `sts.amazonaws.com`. Equivalently, the admitted identity set is the set of claim tuples in those provider-issued tokens. For every tuple, `iss` is that provider and `aud` is exactly `sts.amazonaws.com`; `sub`, repository, owner, repository ID, ref, workflow, environment, and any other claims have the values occurring together in that actual token. The trust does not compare those claims with an allowlist. This specifies the whole admitted set without claiming that every imaginable combination is issued.
+Let `C(P)` be the set of complete claim tuples in tokens that the registered provider actually issues and AWS validates as authentic and unexpired. The exact admitted identity set is:
+
+```text
+Admitted = { c in C(P) :
+  c.iss = "token.actions.githubusercontent.example" AND
+  c.aud = "sts.amazonaws.com"
+}
+```
+
+That is the full set, not a sample: every tuple in `C(P)` with those two values is admitted, and every tuple with another issuer or audience is excluded by this trust statement. Within an admitted tuple, `sub`, `repository`, `repository_owner`, `repository_id`, `ref`, `workflow`, `environment`, and all other claims retain the values actually issued together in that token. The trust has no test on those fields. It therefore admits every value and combination of those fields that occurs in a token in `C(P)` satisfying the issuer and audience predicate, while making no claim that an unissued combination exists.
 
 | Identity field | Exact admitted values | Trust-policy match |
 |---|---|---|
 | `iss` / issuer | `token.actions.githubusercontent.example` through the registered provider ARN | Fixed by `Principal.Federated` = `arn:aws:iam::418274630117:oidc-provider/token.actions.githubusercontent.example` |
 | `aud` / audience | Exactly `sts.amazonaws.com` | `StringEquals` on `token.actions.githubusercontent.example:aud` |
-| `sub` / subject | Every subject value present in a valid provider-issued token with that audience | No subject condition or subject pattern |
-| `repository` | Every repository value present in those same tokens | No repository condition |
-| `repository_owner` | Every owner value present in those same tokens | No owner condition |
-| `repository_id` | Every repository-ID value present in those same tokens | No repository-ID condition |
-| `ref` | Every ref value present in those same tokens | No ref condition |
-| `workflow` | Every workflow value present in those same tokens | No workflow condition |
-| `environment` | Every environment value present in those same tokens | No environment condition |
+| `sub` / subject | Each value occurring in an admitted tuple in `C(P)` | No subject condition or subject pattern |
+| `repository` | Each value occurring in an admitted tuple in `C(P)` | No repository condition |
+| `repository_owner` | Each value occurring in an admitted tuple in `C(P)` | No owner condition |
+| `repository_id` | Each value occurring in an admitted tuple in `C(P)` | No repository-ID condition |
+| `ref` | Each value occurring in an admitted tuple in `C(P)` | No ref condition |
+| `workflow` | Each value occurring in an admitted tuple in `C(P)` | No workflow condition |
+| `environment` | Each value occurring in an admitted tuple in `C(P)` | No environment condition |
 
 These values stay grouped as the tuple present in each issued token. The table does not authorize every possible combination of repository, owner, ref, workflow, and environment. It describes all actual token identities matching the issuer and audience rule. The trust has no `StringLike`, no partial `sub` pattern, and no repository, organization, branch, workflow, or environment binding. Thus any such identity is admitted when the registered provider actually issues a valid token for it with the required audience. The CloudTrail record above does not expose the claims needed to enumerate which concrete claim tuples were issued in that event; the trust itself defines the admission predicate.
 
