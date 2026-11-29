@@ -152,3 +152,5 @@ This test does **not** establish that the production clinic reporting job remain
 **Dev-team dependency for production reporting:** provide the deployed job configuration or owner-confirmed identity and a safe, authorized test path if the production reporting workflow must also be proven. The security-review operation above is the independently documented Alderbrook operation that was tested successfully after remediation.
 
 Do not include credentials or patient-record content in evidence. The earlier all-false BPA change (`c6b65cb5-7937-49a6-b08e-4333cc7abb42`) was temporary test setup, not remediation. Preserve the signed audit export before lab reset; never edit the signed bundle.
+
+For the remaining credential-rotation and checker gaps, see [DEV_TEAM_REPORT.md](DEV_TEAM_REPORT.md).
