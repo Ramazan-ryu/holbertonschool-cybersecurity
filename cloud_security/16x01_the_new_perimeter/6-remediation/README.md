@@ -60,16 +60,19 @@ The response names the `CreateFunction` operation. `iam:PassRole` is an authoriz
 
 ## Legitimate operation still works
 
-After remediation, `GetCallerIdentity` still showed `reporting-analyst`. The same principal ran:
+After remediation, `GetCallerIdentity` returned `arn:aws:iam::418274630117:user/reporting-analyst`. I listed Finance's report directory and then downloaded an actual report object with the same principal:
 
 ```bash
-aws s3 ls s3://ashford-reporting-ap7f3a/
+aws s3 ls s3://ashford-reporting-ap7f3a/reports/
+aws s3 cp \
+  s3://ashford-reporting-ap7f3a/reports/2026-Q1.csv \
+  /tmp/ashford-report-proof.csv
 ```
 
-The request succeeded and returned:
+The listing showed `2026-Q1.csv` and `2026-Q2.csv`. The download succeeded:
 
 ```text
-PRE reports/
+download: s3://ashford-reporting-ap7f3a/reports/2026-Q1.csv to ../../tmp/ashford-report-proof.csv
 ```
 
-Finance reporting retains access to its reporting bucket. The operational cost is that this analyst can no longer create a Lambda function using `ashford-batch-exec`. If that deployment is a real business need, Ashford must move it to a dedicated deployment identity with a narrow `iam:PassRole` grant. This remediation does not change the execution role's policy, but a separate test would be needed to claim that a scheduled batch job still runs successfully.
+This proves the reporting user can still retrieve a Finance report after the change. The operational cost is that this analyst can no longer create a Lambda function using `ashford-batch-exec`. If that deployment is a real business need, Ashford must move it to a dedicated deployment identity with a narrow `iam:PassRole` grant. This remediation does not change the execution role's policy, but a separate test would be needed to claim that a scheduled batch job still runs successfully.
