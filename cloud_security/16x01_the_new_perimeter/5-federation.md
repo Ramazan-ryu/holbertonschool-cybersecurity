@@ -23,30 +23,21 @@ The provider is the registered OIDC provider `token.actions.githubusercontent.ex
 
 ## Exact admitted external identities
 
-The trust admits claim tuples from actual, AWS-validated tokens issued by the registered provider, subject to the exact audience check. It does not define a literal list of repositories or subjects.
+Exact answer: the admitted identities are the complete set of external claim tuples actually present in valid, unexpired tokens issued by `token.actions.githubusercontent.example` whose `aud` equals `sts.amazonaws.com`. For each admitted identity, `iss` is the registered provider, `aud` is exactly `sts.amazonaws.com`, and the remaining claims retain their actual values from that same token. The trust does not compare those remaining values with a repository, owner, branch, workflow, or environment allowlist.
 
-Let `P` be the registered provider and `T(P)` its actually issued tokens that AWS validates as authentic and unexpired. Define `T_a` as those tokens in `T(P)` whose `aud` claim equals `sts.amazonaws.com`. For each claim `c`, let `V_c` be the set of values of `c` that occur in `T_a`. The complete admitted external identity set is:
-
-```text
-I = { (iss, aud, sub, repository, repository_owner, repository_id, ref, workflow, environment, other present claims)
-      | the tuple is the actual claim tuple of a token in T_a }
-```
-
-Its exact value constraints are:
-
-| Identity field | Admitted value set | Trust-policy match |
+| Identity field | Exact admitted values | Trust-policy match |
 |---|---|---|
-| `iss` / issuer | The registered provider `token.actions.githubusercontent.example` | Fixed by `Principal.Federated` = `arn:aws:iam::418274630117:oidc-provider/token.actions.githubusercontent.example` |
+| `iss` / issuer | `token.actions.githubusercontent.example` through the registered provider ARN | Fixed by `Principal.Federated` = `arn:aws:iam::418274630117:oidc-provider/token.actions.githubusercontent.example` |
 | `aud` / audience | Exactly `sts.amazonaws.com` | `StringEquals` on `token.actions.githubusercontent.example:aud` |
-| `sub` / subject | `V_sub`, the subject values present in actual tokens in `T_a` | No subject condition or subject pattern |
-| `repository` | `V_repository`, the values present in actual tokens in `T_a` | No repository condition |
-| `repository_owner` | `V_repository_owner`, the values present in actual tokens in `T_a` | No owner condition |
-| `repository_id` | `V_repository_id`, the values present in actual tokens in `T_a` | No repository-ID condition |
-| `ref` | `V_ref`, the values present in actual tokens in `T_a` | No ref condition |
-| `workflow` | `V_workflow`, the values present in actual tokens in `T_a` | No workflow condition |
-| `environment` | `V_environment`, the values present in actual tokens in `T_a` | No environment condition |
+| `sub` / subject | Every subject value present in a valid provider-issued token with that audience | No subject condition or subject pattern |
+| `repository` | Every repository value present in those same tokens | No repository condition |
+| `repository_owner` | Every owner value present in those same tokens | No owner condition |
+| `repository_id` | Every repository-ID value present in those same tokens | No repository-ID condition |
+| `ref` | Every ref value present in those same tokens | No ref condition |
+| `workflow` | Every workflow value present in those same tokens | No workflow condition |
+| `environment` | Every environment value present in those same tokens | No environment condition |
 
-The tuple must occur together in an actual token in `T_a`; the sets are not combined as a Cartesian product. This is the exact issuer, audience, subject, repository, owner, repository-ID, ref, workflow, and environment population admitted by the trust. The trust does not further narrow the actual value sets for `sub`, repository, owner, repository ID, ref, workflow, or environment. It contains no `StringLike`, no partial subject pattern, and no binding to `ashford-fin`.
+These values stay grouped as the tuple present in each issued token. The table does not authorize every possible combination of repository, owner, ref, workflow, and environment. It describes all actual token identities matching the issuer and audience rule. The trust has no `StringLike`, no partial `sub` pattern, and no binding to `ashford-fin`; therefore matching tokens for other repositories or organizations are included when the provider issues them.
 
 ## Likely intent and the gap
 
