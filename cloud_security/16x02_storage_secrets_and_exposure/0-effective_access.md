@@ -11,13 +11,13 @@ The account-level signed `GetPublicAccessBlock` call returned HTTP 404 `NoSuchPu
 
 **Composition rule used:** account BPA would apply across every bucket; bucket BPA is then evaluated for public-policy/ACL access. Bucket policies apply only to their stated bucket/object ARNs, and an explicit matching `Deny` overrides an `Allow`. Bucket ACLs govern bucket-level actions such as `ListBucket`; an object ACL applies only to that object and cannot grant listing. A public-access block can suppress a public policy or ACL grant; it does not erase the stored grant. For SSE-KMS objects, S3 `GetObject` permission is not sufficient by itself: KMS must also authorize `Decrypt`.
 
-For unsigned curl responses, the shim returned no `x-amz-request-id` or `x-amz-id-2`. Those denials are reported as observed endpoint results; where they conflict with an ACL or policy grant, the exact denying layer is stated as unresolved.
+For unsigned curl responses, the shim returned no `x-amz-request-id` or `x-amz-id-2`. Where the shim response conflicts with the result of composing the recorded AWS policy, ACL, and BPA layers, the report distinguishes the provider-layer calculation from the shim's observed response and identifies the discrepancy as endpoint nonconformance. A shim 403 is not used to rewrite a configured Allow into a provider-layer Deny.
 
 ## Resource entries
 
 ### Resource 1 — PHI records bucket `alderbrook-phi-records-ab7f3a`
 
-The bucket policy statement `LegacyClinicSync` has `Principal: "*"`, grants `s3:ListBucket` on `arn:aws:s3:::alderbrook-phi-records-ab7f3a`, and grants `s3:GetObject` on `arn:aws:s3:::alderbrook-phi-records-ab7f3a/*`. It has no `Condition`. This is a public resource-policy grant; the intended BPA mask is a separate mitigating control.
+The bucket policy statement `LegacyClinicSync` has a literal wildcard principal, `*` (an asterisk, not an empty principal), grants `s3:ListBucket` on `arn:aws:s3:::alderbrook-phi-records-ab7f3a`, and grants `s3:GetObject` on `arn:aws:s3:::alderbrook-phi-records-ab7f3a/*` (every object key). It has no `Condition`. This is a public resource-policy grant; the intended BPA mask is a separate mitigating control.
 
 Exact policy scope:
 
@@ -53,11 +53,11 @@ The object `exports/clinic-rollup.csv` has owner `webfile` with `FULL_CONTROL` a
 | Caller | Action and target | Computed result from all layers | Executed result | Winning layer and evidence |
 |---|---|---|---|---|
 | `sec-reviewer` | `GetObject` — `exports/clinic-rollup.csv` | **Allow.** Object ACL grants `AllUsers: READ`; no higher BPA or matching explicit bucket deny. | `GetObject` returned metadata for an 89-byte object; body went to `/dev/null`. | Object ACL grants the read; `DenyBroad` is scoped to `private/*`. CloudTrail event `e7be1a6c-9a4e-4539-9566-609ada90e4a1`. |
-| Anonymous | `GetObject` — `exports/clinic-rollup.csv` | **Allow by the reviewed AWS permission layers.** The object ACL grants public read, and account/bucket BPA and bucket explicit deny do not block this key. | HTTP 403 from the shim. | The shim result conflicts with the layer composition. Response lacks request ID; separate known-public-ACL control bucket creation returned `AccessDenied`, so emulator behavior cannot be further isolated. |
-| Anonymous | `HeadObject` — `exports/clinic-rollup.csv` | **Allow by the reviewed AWS permission layers.** `HeadObject` uses object-read authorization; same ACL, deny scope and BPA evaluation as `GetObject`. | HTTP 403 at `2026-11-29T08:55:32Z`. | Shim result conflicts with the layer composition; no request ID returned. |
+| Anonymous | `GetObject` — `exports/clinic-rollup.csv` | **Provider-layer Allow.** `GetObject` is within the object ACL's `AllUsers: READ`; the bucket ACL is owner-only, the account and bucket have no BPA configuration, and `DenyBroad` does not match this key. | `curl` returned HTTP 403. Signed `sec-reviewer` `GetObject` returned HTTP 200 and 89-byte metadata; body went to `/dev/null`. | **Shim denies before honoring the recorded ACL grant.** No provider-level policy, ACL, or BPA layer in the fetched configuration explains the unsigned 403. Response has no request ID. Control-bucket creation was denied, so a second ACL fixture was unavailable. |
+| Anonymous | `HeadObject` — `exports/clinic-rollup.csv` | **Provider-layer Allow.** `HeadObject` uses object-read authorization; same `AllUsers: READ`, nonmatching bucket deny, and absent BPA as `GetObject`. | `curl -I` returned HTTP 403 at `2026-11-29T08:55:32Z`. | **Shim denial conflicts with provider-layer Allow.** No provider-level block applies to this key; response has no request ID. |
 | Anonymous | `ListBucket` — `alderbrook-exports-ab7f3a` | **Deny.** Object ACL does not grant bucket listing; bucket ACL is owner-only and bucket policy has no list allow. | HTTP 403 from the shim. | No list allow exists in applicable bucket policy/ACL layers; response agrees with computed result. No request ID was captured. |
 
-**Resource verdict:** `GetObject` and `HeadObject` are allowed by the composed policy/ACL/BPA layers; the shim returned 403 for anonymous calls, contradicting that computation. `ListBucket` is denied because the ACL grant is object-scoped and the bucket layers do not grant listing.
+**Resource verdict:** provider-layer composition allows anonymous `GetObject` and `HeadObject` through the object's `AllUsers: READ` ACL. The shim's direct unsigned 403s show that this endpoint does not honor that grant for anonymous requests; no bucket policy, bucket ACL, or BPA layer accounts for the denial. This is the container/object disagreement: the object ACL grants read while the bucket policy deny is scoped elsewhere. `ListBucket` is denied because the ACL is object-scoped and the bucket layers grant no listing.
 
 ### Resource 3 — Partner share bucket `alderbrook-partner-share-ab7f3a`
 
