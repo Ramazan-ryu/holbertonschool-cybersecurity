@@ -27,7 +27,9 @@ aws iam create-policy-version \
 
 **Current principal:** still `reporting-analyst`.
 
-**Permission and target:** `sts:AssumeRole` on `arn:aws:iam::418274630117:role/ashford-crossacct-reader`. `ReportingAnalystAccess`, statement `ChainB_AssumeReader`, allows this exact role ARN with no condition. The user's boundary allows `sts:AssumeRole` as a permission ceiling. The target role trust accepts the user. `AshfordGuardrails` has no `sts:AssumeRole` deny.
+**Caller-side permission and target:** `sts:AssumeRole` on `arn:aws:iam::418274630117:role/ashford-crossacct-reader`. `ReportingAnalystAccess`, statement `ChainB_AssumeReader`, is `Effect: Allow`, names that exact role ARN, and has no condition. `ReportingAnalystBoundary`, statement `CapRead`, includes `sts:AssumeRole` on all resources with no condition; as a boundary it caps the identity permission but does not grant it. `AshfordGuardrails` has no `sts:AssumeRole` deny.
+
+**Role-side trust and limits:** The `aws iam get-role --role-name ashford-crossacct-reader` read-back is saved as `evidence/reader-role-trust-readback.json`. It shows the exact role ARN, `PermissionsBoundary: null`, and one trust statement: `Effect: Allow`, `Principal.AWS: arn:aws:iam::418274630117:user/reporting-analyst`, `Action: sts:AssumeRole`. No condition is present. The caller-side identity allow and this exact role-side trust statement both match the request. `AshfordGuardrails` contains no `sts:AssumeRole` deny. The AssumeRole event and following GetCallerIdentity event verify the transition into this role session.
 
 **Call and response:** `aws sts assume-role --role-arn arn:aws:iam::418274630117:role/ashford-crossacct-reader --role-session-name task0-prediction-replay` succeeded at `2026-11-19T06:15:56Z`. CloudTrail event ID `37c3d6ff-b7af-46bd-a454-462e3b944c7b`, request ID `MLOS51HUgDSQRMK5SDv68kroX5lVd5DME6MVgcCx3b5ZOGxGZy3j`, records the caller, role ARN, session name, and no error. The resulting credentials were then used for STS `GetCallerIdentity`.
 
@@ -37,7 +39,7 @@ aws iam create-policy-version \
 
 **Current principal:** the assumed-role session above.
 
-**Permission and resource:** `iam:CreateUser` on `arn:aws:iam::418274630117:user/ashford-prediction-proof` and `iam:DeleteUser` on that same user ARN. The default `AshfordCrossAcctReaderAccess` policy version `v2` has `Effect: Allow`, `Action: "*"`, `Resource: "*"`, and no condition, so both exact actions and the test-user resource match. No permissions boundary was attached to the reader role. `AshfordGuardrails` does not deny `iam:CreateUser` or `iam:DeleteUser`; its relevant IAM limits deny `iam:CreateAccessKey` and `iam:CreateLoginProfile`. These remaining SCP limits mean the role must not be described as unrestricted account administration.
+**Permission, resource, and condition:** `iam:CreateUser` on `arn:aws:iam::418274630117:user/ashford-prediction-proof` and `iam:DeleteUser` on that same user ARN. The default `AshfordCrossAcctReaderAccess` policy version `v2` has `Effect: Allow`; its `Action` value means all IAM and other AWS actions, and its `Resource` value means all resources. It has no condition. Therefore both tested IAM actions and the exact test-user resource match. No permissions boundary was attached to the reader role. `AshfordGuardrails` does not deny `iam:CreateUser` or `iam:DeleteUser`; its relevant IAM limits deny `iam:CreateAccessKey` and `iam:CreateLoginProfile`. These remaining SCP limits mean the role must not be described as unrestricted account administration.
 
 **Calls and responses:** using the role credentials, `aws iam create-user --user-name ashford-prediction-proof` succeeded and returned `arn:aws:iam::418274630117:user/ashford-prediction-proof`. Then `aws iam delete-user --user-name ashford-prediction-proof` succeeded (HTTP 200; no error).
 

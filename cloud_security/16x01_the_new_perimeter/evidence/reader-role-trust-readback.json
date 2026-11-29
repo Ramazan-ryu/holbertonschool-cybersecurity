@@ -1,0 +1,16 @@
+{
+  "Arn": "arn:aws:iam::418274630117:role/ashford-crossacct-reader",
+  "PermissionsBoundary": null,
+  "TrustPolicy": {
+    "Version": "2012-10-17",
+    "Statement": [
+      {
+        "Effect": "Allow",
+        "Principal": {
+          "AWS": "arn:aws:iam::418274630117:user/reporting-analyst"
+        },
+        "Action": "sts:AssumeRole"
+      }
+    ]
+  }
+}
