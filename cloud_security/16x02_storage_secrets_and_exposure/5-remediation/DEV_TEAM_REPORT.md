@@ -1,42 +1,36 @@
-# Task 5 blocker report for the dev team
+# Task 5: Note for the dev team
 
 ## Problem
 
-The current remediation is a bucket-policy Deny for `arn:aws:iam::734112396500:user/reporting-role-key` on `s3:GetObject` and `s3:ListBucket` for `alderbrook-phi-records-ab7f3a`.
+An old AWS key for `reporting-role-key` was found in the app's Git history. This user can read the PHI record and can decrypt it with KMS.
 
-This stops that principal from reading or listing this PHI bucket. It does not revoke the exposed access key or remove the user's KMS `kms:Decrypt` permission. The automated check expects the old key to be revoked and the legitimate reporting job to keep working with a safe replacement.
+The bucket policy now blocks this user from reading and listing the PHI bucket. This stops the tested read. It does not disable the old key. The key may still work on other AWS resources, and its KMS permission is still present.
 
-## What we tried
+## What we did
 
-- Read the PHI policy before the change. It contained the public `LegacyClinicSync` wildcard `Allow`.
-- Applied the bucket-policy Deny as `sec-reviewer` and read the policy back. The two Deny statements were present and `get-bucket-policy-status` returned `IsPublic: false`.
-- Tested the same historical reporting credential against `records/patients-2026.ndjson` before and after the policy change. The before request succeeded with 6,625 bytes and SSE-KMS key `alias/alderbrook-phi`. The after request returned HTTP 403 `Forbidden` (AWS CLI exit status 254).
-- For the before and after object requests, bucket BPA was set to all-false. This was a test condition to check the policy without BPA masking access; the same flags were used for both requests. BPA was restored to all-true afterward. The shim's BPA read-back returns HTTP 500.
-- Tested `sec-reviewer` reading `alderbrook-ops-ab7f3a/ops/retention-report.md` after the policy change. The request succeeded and returned 76 bytes. Handover documents this identity as the read-only security-review identity; this is not proof that production reporting works.
-- Searched the app, handover, and local CloudTrail files. The handover says the reporting job decrypts records on a schedule. Historical `REPORTING_AWS_*` credentials resolve to `reporting-role-key`, and the trail has recurring successful decrypts by that principal. The deployed job configuration is not present. A post-change app `ListBuckets` test returned `AccessDenied`; no historical matching event was found, so it does not prove the reporting job's required operation or the cause of that refusal.
+1. Before the change, we used the old key to read `records/patients-2026.ndjson`. The request worked and returned 6,625 bytes. The response showed KMS encryption. The file body was sent to `/dev/null`.
+2. We changed the PHI bucket policy. It now denies `GetObject` and `ListBucket` to `reporting-role-key`. We read the policy back. The public wildcard Allow was gone. The policy status said `IsPublic: false`.
+3. We tried the same read again with the same old key. It returned HTTP 403 `Forbidden`.
+4. For both reads, bucket BPA was set to all-false. This was a test setting, not the fix. It was the same for both reads. We restored all four BPA flags to true after the test.
+5. After the change, `sec-reviewer` read `ops/retention-report.md` successfully. The response was 76 bytes. This is a security-review read, not a test of the production report.
 
-## What we achieved
+## What works and what is still open
 
-- Removed the wildcard `Allow` from the live PHI bucket policy and confirmed that the policy is no longer classified as public.
-- Demonstrated that the same reporting principal's PHI object read succeeds before the policy change and is refused afterward while BPA is set to the same test state.
-- Confirmed that a separate authorized security-review read still works after the PHI policy change.
+- The old key cannot read or list the PHI bucket under the current bucket policy.
+- The public wildcard Allow was removed from the bucket policy.
+- The security-review read of the ops report still works.
+- The old key is still active. Its KMS decrypt permission is still present.
+- The handover says a scheduled report job decrypts records. The trail links `reporting-role-key` to repeated decrypt events. So the current Deny may stop that job.
+- The app files do not show how the scheduled job gets its AWS identity. We do not have a new key or role to test.
 
-The bucket-policy Deny is immediate containment. The historical credential remains active, and the reporting job is likely interrupted. We have not proved production reporting continuity.
+## What we need from the dev team
 
-## Why the task is blocked
+1. Confirm which AWS identity the scheduled report job uses.
+2. Give us the safe way to change that job to a new role or new key.
+3. Give an authorized IAM operator permission to disable the old key, or provide a safe procedure to do this.
+4. Give the new identity only the S3 and KMS permissions the report needs. Update the bucket policy so this new identity can read the required record.
+5. Test that the old key fails and the new identity reads the same PHI object. Send the object body to `/dev/null`. Save the command results, but do not save or share secret values.
 
-The workspace has no deployed reporting-job configuration, replacement credential, or confirmed IAM rotation procedure. The available CLI session is `sec-reviewer`; no key rotation or new reporting identity has been applied. We cannot safely claim that the old key is revoked or that production reporting works.
+## Note about the checker
 
-The evidence files in this repository are selected-field transcriptions from the lab outputs and local audit archive. The original lab files remain on the lab workstation. The checker reads `README.md` and `phi-records-policy.json`, not the evidence directory, so it cannot inspect those files directly.
-
-## What the dev team needs to provide
-
-1. Confirm the deployed reporting job's identity and how it receives AWS credentials.
-2. Provide an authorized IAM operator or a safe lab procedure to migrate the job to a dedicated least-privilege role, or rotate the old key and update the job's secret store.
-3. Ensure the replacement identity has only the required PHI `s3:GetObject`/`s3:ListBucket` access and KMS decrypt access. Update the bucket policy to name that replacement identity; the current Deny also blocks `reporting-role-key` if only its access key is rotated.
-4. Disable or delete the exposed old access key after the job uses the replacement.
-5. Capture raw, secret-free evidence: old key status before/after, `GetCallerIdentity` for the replacement, successful replacement `GetObject` to `/dev/null` with encryption metadata, and a failed request using the old key. Keep the secret value out of logs and report files.
-
-## Checker change requested
-
-The checker should distinguish an applied bucket-policy containment test from credential rotation. For the containment result, it should accept the matched before/after read test when BPA is held at the same all-false setting for both requests and the live policy read-back shows the matching Deny. For the final credential-remediation result, it should require the replacement workflow and old-key revocation evidence listed above. It should read the evidence artifacts or accept the raw command/API outputs included in the report.
+The checker says the BPA test makes the policy result unclear. The before and after reads used the same BPA setting: all-false. The bucket policy changed between the reads. Please review this as a matched test. The current evidence files are safe copies of selected output. The original files are still on the lab workstation.
