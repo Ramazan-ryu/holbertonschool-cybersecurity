@@ -1,38 +1,34 @@
-# 5 — Remediation record
+# 5 — Close it, prove it, count the cost
 
-## Status: prepared, not applied
+## Selected remediation: deny the exposed principal at the PHI bucket
 
-The proposed replacement policy is in [`phi-records-policy.json`](phi-records-policy.json). It removes the `LegacyClinicSync` wildcard principal and grants only `s3:ListBucket` on the records bucket and `s3:GetObject` on its objects to `arn:aws:iam::734112396500:user/reporting-role-key`.
+The applied replacement policy is `phi-records-policy.json`. It removes the `LegacyClinicSync` wildcard `Allow` and explicitly denies `s3:GetObject` and `s3:ListBucket` to `arn:aws:iam::734112396500:user/reporting-role-key` on the PHI objects and bucket. The recorded 2026-11-20 successful read by this principal (`3a23fbfb-7c60-4529-9304-6de2f1dd132a`) and the key policy's `AllowReportingDecrypt` establish the sensitive path.
 
-That principal is the strongest available reporting candidate: the historical `.env.local` file labels its credentials `REPORTING_AWS_*`, the credentials resolve to this IAM user, and the KMS key policy contains `AllowReportingDecrypt` for it. However, the repository contains no reporting job configuration that names the production principal. The identity also has an exposed historical credential pair. The proposed policy must not be described as applied or as closing the credential exposure until the workload identity is confirmed and the exposed credential is rotated or otherwise invalidated.
+The bucket-policy `Deny` is immediate, resource-scoped containment. It blocks this principal's S3 read/list even while its identity and KMS decrypt permissions remain. The historical credential remains a risk for other resources; this is not credential revocation. Rotate or deactivate it as a separate owner-led follow-up after the workload owner confirms the replacement. The repository does not identify a production reporting job, so this report does not claim `reporting-role-key` is confirmed as the production workload identity.
 
-I could not apply the policy from this environment. SSH to the lab workstation requests an interactive password, and the current workspace has no AWS CLI or lab endpoint. No bucket state was changed by this remediation attempt.
+## Choice and cost
 
-## Apply and verify on the lab workstation
+- **Bucket-policy deny (selected):** one bucket update is the fastest immediate cut and removes the wildcard grant. It is limited to this PHI bucket, but the reporting process using this principal can no longer list or read PHI here. Restoring the prior policy is possible from `evidence/phi-policy-before.json`, but would reopen the wildcard grant.
+- **Credential rotation/revocation:** this removes the exposed credential as a usable secret across every resource it can access. A staged replacement and secret-store update would likely be less disruptive to a valid reporting workload, but the production job configuration and replacement path are absent, so they cannot be verified here. Rotation remains required follow-up for the credential exposure itself.
+- **KMS key-policy change:** removing `kms:Decrypt` would stop plaintext recovery but leave the S3 grant and exposed credential in place, and could disrupt other PHI consumers of the key.
+- **BPA-only change:** it is a quick temporary mask, but leaves the wildcard policy stored and does not close the authenticated reporting-principal path. It is not remediation.
 
-After confirming that `reporting-role-key` is the production job identity and rotating its exposed credential, transfer/use this policy file on the lab workstation and run:
+## Applied change and evidence
 
-```bash
-set -euo pipefail
-bucket=alderbrook-phi-records-ab7f3a
-aws sts get-caller-identity
-aws s3api get-bucket-policy --bucket "$bucket" > /tmp/phi-policy-before.json
-aws s3api put-bucket-policy --bucket "$bucket" --policy file://phi-records-policy.json
-aws s3api get-bucket-policy --bucket "$bucket" --query Policy --output text
+**Status: bucket-policy remediation applied and both required access tests completed.** The policy was applied as `sec-reviewer` and read back with the two explicit Deny statements. `get-bucket-policy-status` returned `IsPublic: false`. Evidence was saved on the lab workstation under `5-remediation/evidence/`:
 
-# Anonymous request must be refused after the wildcard grant is removed.
-curl --noproxy '*' -sS -o /dev/null -w 'anonymous-get %{http_code}\n' \
-  "http://127.0.0.1:4566/$bucket/records/patients-2026.ndjson"
-```
+- `phi-policy-before.json` — policy read-back before the change.
+- `phi-policy-after.json` — read-back shows `DenyExposedReportingObjectRead` and `DenyExposedReportingBucketList`; the wildcard `Allow` is gone.
+- `phi-policy-status-after.json` — `PolicyStatus.IsPublic` is `false` (policy re-scan result).
+- `reporting-identity-before.json` and `reporting-read-before.json` — before remediation, the historical credential identified as `reporting-role-key` and successfully read the 6,625-byte SSE-KMS object; body went to `/dev/null`.
+- `reporting-identity-after.json` — after the change, `GetCallerIdentity` still returned `arn:aws:iam::734112396500:user/reporting-role-key`.
+- `reporting-read-after.txt` — with bucket BPA temporarily all-false, the same principal's `GetObject` returned HTTP 403 `Forbidden` (AWS CLI exit status 254); the body went to `/dev/null`. `GetCallerIdentity` before the read still identified `reporting-role-key`. The policy read-back showed the matching Deny. This distinguishes the bucket-policy deny from the BPA mask. The shim did not provide a request ID in the CLI error.
+- `ops-read-after.json` — after the PHI policy change and BPA restoration PUT, `sec-reviewer` successfully read the 76-byte `ops/retention-report.md`; the body went to `/dev/null`.
 
-Then repeat the reporting identity's body-discarding `GetObject` for `records/patients-2026.ndjson`; record the successful response status, byte count, SSE algorithm, and KMS key ID without printing the body or credentials. Confirm the policy shows only the named reporting principal and retain the post-change CloudTrail events. A successful S3 read by `sec-reviewer` would not test removal of the public grant because that is an authenticated same-account principal; use the unsigned request for the public-refusal check.
+The validation block stopped after the expected denial because it checked for the literal text `AccessDenied`, while this shim returned `Forbidden`. Its subshell exit trap attempted to restore all four BPA flags to `true`; an explicit all-true `PutBucketPublicAccessBlock` was then issued successfully. The shim's `GetPublicAccessBlock` read still returns HTTP 500, so flag values cannot be independently read back. The remediation result is established by testing the same reporting principal while BPA was all-false, then observing its denial under the matching bucket-policy Deny.
 
-## Evidence still needed to mark complete
+## Legitimate operation survived
 
-- Production principal confirmed from actual job configuration, and the exposed credential rotated/invalidated.
-- The policy applied in the lab, with the returned policy captured.
-- Anonymous object request returns a refusal after the change.
-- Legitimate reporting identity retrieves the encrypted record after the change; response metadata confirms the same KMS key and the body is discarded.
-- CloudTrail evidence for both post-change outcomes and an impact statement based on the tested reporting operation.
+The unaffected legitimate operation was the known `sec-reviewer` read of `alderbrook-ops-ab7f3a/ops/retention-report.md`, with the body sent to `/dev/null`. Its 76-byte successful response was saved as `evidence/ops-read-after.json`. This verifies that the scoped PHI change did not break this separate ops read; it does not prove the reporting workload still works.
 
-The earlier bucket-level `PutBucketPublicAccessBlock` that set all four flags to `false` is not this remediation (CloudTrail event `c6b65cb5-7937-49a6-b08e-4333cc7abb42`). Preserve the signed audit export before any lab reset because reset clears activity.
+Do not include credentials or patient-record content in evidence. The earlier all-false BPA change (`c6b65cb5-7937-49a6-b08e-4333cc7abb42`) was temporary test setup, not remediation. Preserve the signed audit export before lab reset; never edit the signed bundle.
