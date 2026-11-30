@@ -55,7 +55,7 @@ Admitted = { c in C(P) :
 }
 ```
 
-That is the full set, not a sample: every tuple in `C(P)` with those two values is admitted, and every tuple with another issuer or audience is excluded by this trust statement. Within an admitted tuple, `sub`, `repository`, `repository_owner`, `repository_id`, `ref`, `workflow`, `environment`, and all other claims retain the values actually issued together in that token. The trust has no test on those fields. It therefore admits every value and combination of those fields that occurs in a token in `C(P)` satisfying the issuer and audience predicate, while making no claim that an unissued combination exists.
+Read strictly: the admitted set is exactly the valid, unexpired tokens the registered provider issues whose `aud` equals `sts.amazonaws.com`; any token with another issuer or audience is excluded. The trust applies no test to `sub`, `repository`, `repository_owner`, `repository_id`, `ref`, `workflow` or `environment`, so within an admitted token each of those claims simply carries whatever value that token was issued with. This is bounded to tokens the provider actually issues — it does **not** assert that any particular subject, repository, or combination of claim values exists, only that the trust imposes no filter on them.
 
 | Identity field | Exact admitted values | Trust-policy match |
 |---|---|---|
@@ -85,7 +85,7 @@ The role has the attached policy `AshfordBatchExecAdmin`, default version `v1`. 
 {"Effect":"Allow","Action":"*","Resource":"*"}
 ```
 
-`Action: "*"` allows all AWS actions, and `Resource: "*"` covers all resources. The role has no permissions boundary. An admitted session receives this broad role permission, subject to the organization's SCPs. `AshfordGuardrails` denies `iam:CreateAccessKey`, `iam:CreateLoginProfile`, `organizations:LeaveOrganization`, and `account:CloseAccount`; those four actions remain blocked. The role's effective reach follows from its attached policy, missing boundary, and SCP limits—not its name. Stated as the evaluated authority: everything `AshfordBatchExecAdmin` grants (all actions on all resources) under no permissions boundary, **minus** the four actions `AshfordGuardrails` explicitly denies — broad administrative reach across account `418274630117` (deployment and code changes, and read/alter of regulated reporting data in `ashford-reporting-ap7f3a`), bounded by those SCP denies and by applicable resource/service policies, not unlimited.
+`Action: "*"` allows all AWS actions, and `Resource: "*"` covers all resources. The role has no permissions boundary. An admitted session receives this broad role permission, subject to the organization's SCPs. `AshfordGuardrails` denies `iam:CreateAccessKey`, `iam:CreateLoginProfile`, `organizations:LeaveOrganization`, and `account:CloseAccount`; those four actions remain blocked. The role's effective reach follows from its attached policy, missing boundary, and SCP limits—not its name. Stated as the evaluated authority: everything `AshfordBatchExecAdmin` grants (all actions on all resources) under no permissions boundary, **minus** the four actions `AshfordGuardrails` explicitly denies — broad administrative reach across account `418274630117`, bounded by those SCP denies and by applicable resource and service-authorization policies — broad, not unlimited.
 
 ## Why this risk persists
 
