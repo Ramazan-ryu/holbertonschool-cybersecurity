@@ -1,16 +1,9 @@
-The exact admitted set is the complete claim tuples in valid, unexpired tokens AWS accepts from OIDC provider `token.actions.githubusercontent.example`, registered as `arn:aws:iam::418274630117:oidc-provider/token.actions.githubusercontent.example`:
+The OIDC trust on `role/ashford-deploy-pipeline` is doing less than it looks, and the part it misses is invisible unless you go looking for it.
 
-```text
-{ (iss, aud, sub, repository, repository_owner, repository_id, ref, workflow, environment)
-  | actual token from this provider,
-    iss = "token.actions.githubusercontent.example",
-    aud = "sts.amazonaws.com" }
-```
+**Who can actually assume it.** The trust admits any token the registered provider `token.actions.githubusercontent.example` issues with `aud = sts.amazonaws.com`. That audience check is its only test. Every other claim the token carries — `sub`, `repository`, `repository_owner`, `repository_id`, `ref`, `workflow`, `environment` — is unconstrained. So the admitted set is every GitHub Actions workflow, in any repository and any owner, on any branch, that mints a token for this account — not only Ashford's pipeline.
 
-The trust uses `StringEquals` for `aud`. In each admitted tuple, `sub`, repository, owner, repository ID, ref, workflow, and environment have the values in that same actual token; this trust places no condition on them. The set includes only tuples the provider actually issues, not every imaginable combination.
+**The gap, in one sentence:** the `aud` condition correctly proves the token is meant for AWS STS, but nothing in the trust proves it came from Ashford's production repository or workflow, so any repository's workflow can assume the role.
 
-The audience check is correct and limits the token's intended recipient. **It does not prove the token came from Ashford's intended production repository or workflow.** The likely intended workload is the `ashford-fin` production deploy pipeline; this is an assumption, and the exact repository, ref, and workflow must be confirmed from CI.
+**What it is worth.** `ashford-deploy-pipeline` carries `AshfordBatchExecAdmin` (`Action:"*"`, `Resource:"*"`, no permissions boundary; only the SCP still blocks access-key and login-profile creation and leaving or closing the org). A foreign workflow that assumes it can change deployments and code and can read or alter regulated financial-reporting data in `ashford-reporting-ap7f3a`. For a regulated fintech that is lost deployment and data integrity, service disruption, mandatory incident response and breach notification, audit findings, and unplanned regulator scrutiny.
 
-The role has no permissions boundary. `AshfordBatchExecAdmin` allows `Action: "*"` on `Resource: "*"`; SCPs still deny access-key creation, login-profile creation, leaving the organization, and closing the account. Subject to those and other resource controls, a matching session could read or change financial reports in `ashford-reporting-ap7f3a` or application workloads. That could corrupt reports, interrupt services, require incident response and audit work, and bring regulator scrutiny or notification review.
-
-Please keep the audience check, bind the trust to the verified production subject and repository, reduce the role policy to required deployment actions and resources, and test the approved and an unrelated workflow.
+**Fix:** keep the `aud` check; add `StringEquals` on `sub` (plus `repository_owner`/`repository_id`) bound to the exact production workflow, scope the role to the deploy job's actions and resources, and test that an unrelated repository is refused.
