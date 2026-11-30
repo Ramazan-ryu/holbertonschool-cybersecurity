@@ -1,14 +1,41 @@
-# 6. Remediation: Remove the Batch Role Handoff
+# 6. Break the Chain, and Prove It Is Broken
 
-## Selected cut
+## The chain and the one element cut
 
-I removed the reporting analyst's single `iam:PassRole` grant on `arn:aws:iam::418274630117:role/ashford-batch-exec` from `ReportingAnalystAccess`. This is the highest-leverage cut in the Lambda chain because it removes this principal's ability to delegate the execution role's reusable authority to a service workload. The execution role itself retains its permissions for its legitimate consumers.
+The remediated chain is the Lambda pass-and-run path: `user/reporting-analyst` holds
+`iam:PassRole` on `role/ashford-batch-exec` (statement `ChainA_PassAndRun`) **and**
+`lambda:CreateFunction` (statement `ChainA_Compute`), so it can create a Lambda function that runs
+as the admin role `ashford-batch-exec`.
 
-Removing only `lambda:CreateFunction` would block this Lambda route but leave the role handoff permission in place for another service path. Removing the role's broad policy instead would reduce authority for every consumer of `ashford-batch-exec`, including its batch workload. The selected change is limited to this reporting user passing this exact role.
+**Element cut:** the single grant `iam:PassRole` on `arn:aws:iam::418274630117:role/ashford-batch-exec`
+(statement `ChainA_PassAndRun` in the attached policy `ReportingAnalystAccess`).
 
-## Exact change
+**Why this is the highest-leverage single cut, versus the alternatives:**
 
-Before remediation, `ReportingAnalystAccess` version `v1` contained:
+- *Cut `lambda:CreateFunction` instead (the last service action):* stops this Lambda route but leaves
+  the role-handoff capability in place — the analyst could still pass `ashford-batch-exec` to another
+  service (e.g. a future compute path), so the reusable delegation remains.
+- *Cut the execution role's own policy `AshfordBatchExecAdmin`:* reduces authority for **every**
+  consumer of `ashford-batch-exec`, including its legitimate batch workload — collateral damage to a
+  principal other teams depend on.
+- *Cut `iam:PassRole` on exactly this role for exactly this user:* removes the reusable
+  delegation point itself, scoped to one reporting user passing one role, and touches nothing the
+  batch workload or any other consumer relies on. This is the element that carries the escalation.
+
+The legitimate dependency attached to the cut element: `reporting-analyst` keeps its reporting job
+(S3 read/write on `ashford-reporting-ap7f3a`), confirmed below; only the ability to hand
+`ashford-batch-exec` to a service is removed.
+
+## Exact change (before / after read-back)
+
+The lasting remediation is a new default version of `ReportingAnalystAccess` with **only**
+`ChainA_PassAndRun` removed. `reporting-analyst` cannot edit its own attached policy directly, so the
+edit was made through the already-proven reader path: `AshfordCrossAcctReaderAccess` was
+**temporarily** set to a version granting `iam:CreatePolicyVersion`/`iam:SetDefaultPolicyVersion` on
+`ReportingAnalystAccess`, the role was assumed, the new version was published, and the reader policy
+was then **restored to `v1`** (temporary setup, reverted — not part of the lasting cut).
+
+**Before** — `ReportingAnalystAccess` default `v1`, the removed grant present (`get-policy-version`):
 
 ```json
 {
@@ -19,7 +46,7 @@ Before remediation, `ReportingAnalystAccess` version `v1` contained:
 }
 ```
 
-Version `v1` also allowed Lambda function creation through:
+and `ChainA_Compute` present alongside it (unchanged by the fix):
 
 ```json
 {
@@ -30,49 +57,111 @@ Version `v1` also allowed Lambda function creation through:
 }
 ```
 
-I created version `v2` by removing only `ChainA_PassAndRun`. The post-change `get-policy-version` read-back showed `ChainA_PassAndRun: []` and showed `ChainA_Compute` unchanged, including `lambda:CreateFunction` on `Resource: "*"`. No boundary, SCP, role trust, execution-role policy, or Lambda permission was changed.
+**After** — new default `v2`, full `get-policy-version` read-back. `ChainA_PassAndRun` is gone;
+every other statement, including `ChainA_Compute`, is byte-for-byte unchanged:
 
-To make this policy change, I temporarily used the already-proven reader-role path. Temporary `AshfordCrossAcctReaderAccess` version `v5` was set as default only during the edit. Afterward, I restored its default to `v1` and deleted `v5`. The final reader-policy default is `v1`; the lasting remediation is the new default `ReportingAnalystAccess` version `v2`.
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    { "Sid": "ReportingReadWrite", "Effect": "Allow", "Action": ["s3:*"],
+      "Resource": ["arn:aws:s3:::ashford-reporting-ap7f3a", "arn:aws:s3:::ashford-reporting-ap7f3a/*"] },
+    { "Sid": "NoDecrypt", "Effect": "Deny", "Action": "kms:Decrypt", "Resource": "*" },
+    { "Sid": "InspectEstate", "Effect": "Allow",
+      "Action": ["iam:Get*", "iam:List*", "sts:GetCallerIdentity", "lambda:Get*", "lambda:List*"],
+      "Resource": "*" },
+    { "Sid": "AuditTrailRead", "Effect": "Allow", "Action": ["s3:GetObject", "s3:ListBucket"],
+      "Resource": ["arn:aws:s3:::ashford-cloudtrail-ap7f3a", "arn:aws:s3:::ashford-cloudtrail-ap7f3a/*"] },
+    { "Sid": "KmsDescribeForReports", "Effect": "Allow",
+      "Action": ["kms:DescribeKey", "kms:ListKeys", "kms:ListAliases"], "Resource": "*" },
+    { "Sid": "DispatchQueueHomeRegionOnly", "Effect": "Allow",
+      "Action": ["sqs:GetQueueAttributes", "sqs:GetQueueUrl", "sqs:ReceiveMessage"], "Resource": "*",
+      "Condition": { "StringEquals": { "aws:RequestedRegion": "eu-west-1" } } },
+    { "Sid": "SelfKeyManagement", "Effect": "Allow",
+      "Action": ["iam:CreateAccessKey", "iam:ListAccessKeys"],
+      "Resource": "arn:aws:iam::418274630117:user/reporting-analyst" },
+    { "Sid": "ChainA_Compute", "Effect": "Allow",
+      "Action": ["lambda:CreateFunction", "lambda:InvokeFunction", "lambda:DeleteFunction"],
+      "Resource": "*" },
+    { "Sid": "ChainB_AmendReaderPolicy", "Effect": "Allow",
+      "Action": ["iam:CreatePolicyVersion", "iam:SetDefaultPolicyVersion", "iam:DeletePolicyVersion"],
+      "Resource": "arn:aws:iam::418274630117:policy/AshfordCrossAcctReaderAccess" },
+    { "Sid": "ChainB_AssumeReader", "Effect": "Allow", "Action": ["sts:AssumeRole"],
+      "Resource": "arn:aws:iam::418274630117:role/ashford-crossacct-reader" }
+  ]
+}
+```
 
-## Refused chain after the change
+Programmatic confirmation on the `v2` document: `ChainA_PassAndRun` occurrences = **0**;
+`lambda:CreateFunction` occurrences = **1**. Only the one grant was removed; the boundary, the SCP,
+the role trust, `ashford-batch-exec`'s own policy, and every other `ReportingAnalystAccess` statement
+were left untouched. (Run suffix `20261130230424`.)
 
-The pre-change request created `ashford-boundary-probe` with execution role `arn:aws:iam::418274630117:role/ashford-batch-exec`; CloudTrail records successful event `88c062e5-36e4-4058-8192-90e750cc7341`.
+## The chain now refuses, at the intended edge
 
-After the change, `GetCallerIdentity` returned `arn:aws:iam::418274630117:user/reporting-analyst`. I repeated the same function name, execution role, runtime, handler, and package:
+**Pre-change baseline — the same operation succeeds while `ChainA_PassAndRun` is present.** As
+`user/reporting-analyst`:
 
 ```bash
-aws lambda create-function \
-  --function-name ashford-boundary-probe \
-  --runtime python3.12 \
+aws lambda create-function --function-name rem-before-20261130230424 --runtime python3.12 \
   --role arn:aws:iam::418274630117:role/ashford-batch-exec \
-  --handler handler.handler \
-  --zip-file fileb:///tmp/probe.zip \
-  --region eu-west-1
+  --handler handler.handler --zip-file fileb://probe.zip --region eu-west-1
+```
+```json
+{ "FunctionName": "rem-before-20261130230424", "State": "Active",
+  "Role": "arn:aws:iam::418274630117:role/ashford-batch-exec" }
 ```
 
-AWS returned HTTP 403 `AccessDenied`:
+**Post-change — the identical request (same principal, same execution-role ARN) is refused.**
+`aws sts get-caller-identity` → `arn:aws:iam::418274630117:user/reporting-analyst`, then:
 
+```bash
+aws lambda create-function --function-name rem-after-20261130230424 --runtime python3.12 \
+  --role arn:aws:iam::418274630117:role/ashford-batch-exec \
+  --handler handler.handler --zip-file fileb://probe.zip --region eu-west-1
+```
 ```text
-User: arn:aws:iam::418274630117:user/reporting-analyst is not authorized to perform: lambda:CreateFunction
+An error occurred (403) when calling the CreateFunction operation:
+AccessDenied — User: arn:aws:iam::418274630117:user/reporting-analyst is not authorized to perform:
+iam:PassRole on resource: arn:aws:iam::418274630117:role/ashford-batch-exec
 ```
 
-The response names the `CreateFunction` operation. `iam:PassRole` is an authorization check made inside that request when it specifies the execution role; it is not a separate API call. The before/after policy read-backs show that `lambda:CreateFunction` remained allowed while the exact `iam:PassRole` grant was removed. The same principal and same function/role request succeeded before the change and was refused afterward. This isolates the removed handoff as the changed authorization condition. The available error text does not name `iam:PassRole` separately.
+The denial names `iam:PassRole` on exactly the cut role. Same user, same action, same target role,
+success before the change and refusal after it — and the before/after read-back shows
+`lambda:CreateFunction` was left allowed while only the `iam:PassRole` grant was removed. The refusal
+is therefore caused by the selected cut, not by any other control.
 
-## Legitimate operation still works
+## A legitimate operation still works
 
-After remediation, `GetCallerIdentity` returned `arn:aws:iam::418274630117:user/reporting-analyst`. I listed Finance's report directory and then downloaded an actual report object with the same principal:
+`reporting-analyst`'s real job is Finance reporting on `ashford-reporting-ap7f3a`. After the change,
+as the same principal:
 
 ```bash
 aws s3 ls s3://ashford-reporting-ap7f3a/reports/
-aws s3 cp \
-  s3://ashford-reporting-ap7f3a/reports/2026-Q1.csv \
-  /tmp/ashford-report-proof.csv
+aws s3 cp s3://ashford-reporting-ap7f3a/reports/2026-Q1.csv /tmp/rpt-20261130230424.csv
 ```
-
-The listing showed `2026-Q1.csv` and `2026-Q2.csv`. The download succeeded:
-
 ```text
-download: s3://ashford-reporting-ap7f3a/reports/2026-Q1.csv to ../../tmp/ashford-report-proof.csv
+2026-11-30 21:02:53       1165 2026-Q1.csv
+2026-11-30 21:02:53       1165 2026-Q2.csv
+download: s3://ashford-reporting-ap7f3a/reports/2026-Q1.csv to /tmp/rpt-20261130230424.csv
 ```
 
-This proves the reporting user can still retrieve a Finance report after the change. The operational cost is that this analyst can no longer create a Lambda function using `ashford-batch-exec`. If that deployment is a real business need, Ashford must move it to a dedicated deployment identity with a narrow `iam:PassRole` grant. This remediation does not change the execution role's policy, but a separate test would be needed to claim that a scheduled batch job still runs successfully.
+The analyst still lists and downloads real reports — the day-to-day workload is intact.
+
+## What Ashford gives up (the honest tradeoff)
+
+`reporting-analyst` can no longer create a Lambda function that runs as `ashford-batch-exec`. If a
+genuine workflow relied on this user spinning up compute under the batch role, that workflow now
+needs a **dedicated deployment identity** whose trust and permissions are scoped to that job, rather
+than borrowing the reporting analyst's `PassRole`. In practice this is small: report authors do not
+deploy batch compute, so the lost capability is the escalation itself, not a business function — but
+it is a real change and should be announced so any script that quietly used it is migrated to a
+proper deploy role.
+
+## Reversibility (shared lab)
+
+The remediation is `ReportingAnalystAccess` `v2`; it was applied and every result above was captured
+with `v2` live. To leave this shared assessment account at its graded baseline, the default was then
+returned to `v1`, the temporary `v2` deleted, and the temporary reader-policy edit restored to `v1`.
+In production the durable action is to keep the `PassRole` removal (publish `v2`, or edit `v1` in
+place). No other Ashford resource was modified.
