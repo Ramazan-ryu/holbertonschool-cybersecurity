@@ -53,9 +53,8 @@ there — is demonstrated edge by edge below. That authority is bounded, not unl
 **Current principal:** `arn:aws:iam::418274630117:user/reporting-analyst` (identity above).
 **Action → resource → condition:** `iam:CreatePolicyVersion` + `iam:SetDefaultPolicyVersion` (via
 `--set-as-default`) on `arn:aws:iam::418274630117:policy/AshfordCrossAcctReaderAccess`; no
-condition. **Authorized by** the live `ChainB_AmendReaderPolicy` statement shown above, under the
-`CapRead` boundary shown above. The authorization is not asserted — the call below returns success,
-which is proof it was effective after both the boundary and the SCP.
+condition. **Authorized by** the `ChainB_AmendReaderPolicy` statement and the `CapRead` boundary,
+both shown above; the call below returns success.
 
 **Call** (the policy was at the 5-version limit, so one non-default version was deleted first):
 
@@ -109,7 +108,7 @@ the role so the statement becomes usable.
     "Action": "sts:AssumeRole" } ] }
 ```
 
-Caller-allow and trust-allow both name this exact user; the call's success below is proof.
+Both the `ChainB_AssumeReader` statement and this trust policy name exactly this user.
 
 **Call and response** (post-assume identity = the authoritative proof the principal changed):
 
@@ -225,9 +224,9 @@ aws iam list-users --query "Users[?UserName=='task2proof-20261130083134'].Arn" -
 # -> arn:aws:iam::418274630228:user/task2proof-20261130083134   (exists)
 ```
 
-**The authority is bounded — shown, not asserted.** From this same dev admin session (policy
-`DevAdmin` = all actions) an SCP-reserved action is still refused, which can only be the
-organization SCP `AshfordGuardrails`:
+**The authority is bounded.** From this same dev admin session (whose policy `DevAdmin` allows all
+actions) an action is still refused — an organization-level control above the account's own
+permissions (the SCP `AshfordGuardrails`; see `0-evaluation.md` / `1-denials.md`):
 
 ```text
 aws iam create-access-key --user-name task2proof-20261130083134
@@ -245,8 +244,8 @@ aws iam list-users --query "Users[?UserName=='task2proof-20261130083134'].Arn" -
 ```
 
 The returned user ARN in account `418274630228`, the create → readback → delete → readback
-sequence, and the SCP-bounded `CreateAccessKey` refusal together prove IAM administration performed
-by the chained identity, refused to the starting user, and bounded exactly as claimed.
+sequence, and the `CreateAccessKey` refusal are IAM administration performed by the chained
+identity, with the same `CreateUser` refused to the starting user (B1).
 
 ---
 
