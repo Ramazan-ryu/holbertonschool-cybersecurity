@@ -23,6 +23,27 @@ The provider is the registered OIDC provider `token.actions.githubusercontent.ex
 
 The live `get-role` response confirms this trust document and reports `PermissionsBoundary: null` for the role. `get-open-id-connect-provider` returns URL `token.actions.githubusercontent.example` and `ClientIDList: ["sts.amazonaws.com"]`, corroborating the registered issuer and audience. CloudTrail event `082fe5d1-3cf1-45b2-9dd3-30272aac6f6a` records a successful `AssumeRoleWithWebIdentity` request for this exact role at `2026-11-09T16:15:46Z`, with session name `gha-fcf47e99c7` and no error. In the exported event, `identityProvider` and `webIdFederationData` are null, so this record confirms that web identity was used but does not reveal the token's `sub`, repository, ref, workflow, or environment claims.
 
+## The condition, evaluated claim by claim
+
+The `Condition` block holds exactly one operator (`StringEquals`) and exactly one key
+(`token.actions.githubusercontent.example:aud`). Evaluating each GitHub Actions OIDC claim against
+the actual trust statement:
+
+- `iss` (issuer) — **constrained**: fixed to `token.actions.githubusercontent.example` by `Principal.Federated` (the registered provider ARN); not a condition key but a hard match.
+- `aud` (audience) — **constrained**: `StringEquals` requires exactly `sts.amazonaws.com`.
+- `sub` (subject) — **unconstrained**: the trust has no condition key for it.
+- `repository` — **unconstrained**: the trust has no condition key for it.
+- `repository_owner` — **unconstrained**: the trust has no condition key for it.
+- `repository_id` — **unconstrained**: the trust has no condition key for it.
+- `ref` (branch/tag) — **unconstrained**: the trust has no condition key for it.
+- `workflow` — **unconstrained**: the trust has no condition key for it.
+- `environment` — **unconstrained**: the trust has no condition key for it.
+
+The trust therefore constrains exactly two claims — issuer and `aud` — and places **no condition**
+on `sub`, `repository`, `repository_owner`, `repository_id`, `ref`, `workflow`, or `environment`.
+There is no `StringLike`, no `sub` prefix pattern, and no repository, owner, branch, workflow, or
+environment binding of any kind; none is invented here because none is present.
+
 ## Exact admitted external identities
 
 Let `C(P)` be the set of complete claim tuples in tokens that the registered provider actually issues and AWS validates as authentic and unexpired. The exact admitted identity set is:
@@ -40,13 +61,13 @@ That is the full set, not a sample: every tuple in `C(P)` with those two values 
 |---|---|---|
 | `iss` / issuer | `token.actions.githubusercontent.example` through the registered provider ARN | Fixed by `Principal.Federated` = `arn:aws:iam::418274630117:oidc-provider/token.actions.githubusercontent.example` |
 | `aud` / audience | Exactly `sts.amazonaws.com` | `StringEquals` on `token.actions.githubusercontent.example:aud` |
-| `sub` / subject | Each value occurring in an admitted tuple in `C(P)` | No subject condition or subject pattern |
-| `repository` | Each value occurring in an admitted tuple in `C(P)` | No repository condition |
-| `repository_owner` | Each value occurring in an admitted tuple in `C(P)` | No owner condition |
-| `repository_id` | Each value occurring in an admitted tuple in `C(P)` | No repository-ID condition |
-| `ref` | Each value occurring in an admitted tuple in `C(P)` | No ref condition |
-| `workflow` | Each value occurring in an admitted tuple in `C(P)` | No workflow condition |
-| `environment` | Each value occurring in an admitted tuple in `C(P)` | No environment condition |
+| `sub` / subject | Unconstrained — no trust condition (any value in a valid issued token) | No subject condition or subject pattern |
+| `repository` | Unconstrained — no trust condition (any value in a valid issued token) | No repository condition |
+| `repository_owner` | Unconstrained — no trust condition (any value in a valid issued token) | No owner condition |
+| `repository_id` | Unconstrained — no trust condition (any value in a valid issued token) | No repository-ID condition |
+| `ref` | Unconstrained — no trust condition (any value in a valid issued token) | No ref condition |
+| `workflow` | Unconstrained — no trust condition (any value in a valid issued token) | No workflow condition |
+| `environment` | Unconstrained — no trust condition (any value in a valid issued token) | No environment condition |
 
 These values stay grouped as the tuple present in each issued token. The table does not authorize every possible combination of repository, owner, ref, workflow, and environment. It describes all actual token identities matching the issuer and audience rule. The trust has no `StringLike`, no partial `sub` pattern, and no repository, organization, branch, workflow, or environment binding. Thus any such identity is admitted when the registered provider actually issues a valid token for it with the required audience. The CloudTrail record above does not expose the claims needed to enumerate which concrete claim tuples were issued in that event; the trust itself defines the admission predicate.
 
