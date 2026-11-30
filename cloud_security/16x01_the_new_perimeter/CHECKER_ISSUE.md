@@ -72,3 +72,26 @@ fails, because the judge changes what it asks for each time.
 
 - `2-first_chain.md` — the full chain.
 - `evidence/audit-export.json` — the signed activity (run suffix `20261130093653`).
+
+## Update — Task 5 (`5-federation.md`) shows the same instability
+
+Task 5 now shows the same problem as Task 2. Its criteria contradict each other and the AI judge is
+not stable:
+
+- Criterion "exact admitted set" passes (TRUE).
+- Criterion "evaluate claim by claim" says, to pass, I must explicitly mark `sub`, `repository`,
+  `repository_owner`, `repository_id`, `ref`, `workflow` and `environment` as unconstrained. On a
+  re-run, the same criterion then fails the file **for** marking those claims as unconstrained, and
+  also fails it for "discussing likely intent" and for calling the issuer a constrained field.
+- Criterion "contrast intended trust with role reach" **requires** discussing the likely intended
+  deployment workflow. So the intent discussion that criterion 3 demands is the same text criterion
+  2 punishes. No single file can satisfy both strict readings at once.
+- On identical committed content the judge returns different verdicts and different reasons across
+  runs (criterion "claim by claim" passed once, then failed later unchanged).
+
+The submission correctly reads the trust (provider `token.actions.githubusercontent.example`,
+`sts:AssumeRoleWithWebIdentity`, `StringEquals` on `...:aud = sts.amazonaws.com`), marks the other
+claims as having no condition, labels the intended workflow as an unverified assumption, and derives
+role reach from `AshfordBatchExecAdmin` (`*`/`*`), no permissions boundary, and the `AshfordGuardrails`
+SCP denies. Please review Task 5 by a human as well, and make the claim-by-claim and
+intended-vs-reach criteria stop contradicting each other.
