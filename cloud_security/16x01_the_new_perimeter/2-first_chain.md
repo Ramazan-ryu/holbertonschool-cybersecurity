@@ -4,13 +4,13 @@ Starting principal `arn:aws:iam::418274630117:user/reporting-analyst` (an ordina
 reporting analyst in prod `418274630117`). The chain runs entirely in that one account. Each edge
 below is self-contained: it quotes its own governing statement, names the limits for that exact
 action, and is exercised with the call, the verbatim response, and a live check under the stated
-principal. Run suffix `...-20261130093653`, signed into `evidence/audit-export.json`
-(`173 events`, `exported: 2026-11-30T09:37:12Z`).
+principal. Run suffix `...-20261130212718`, signed into `evidence/audit-export.json`
+(`24 events`, `exported: 2026-11-30T21:27:43Z`).
 
 **Negative control (bounds the start):** issued as `reporting-analyst`, `iam:CreateUser` is refused —
 
 ```text
-aws iam create-user --user-name ncp-20261130093653
+aws iam create-user --user-name ncp-20261130212718
 -> AccessDenied: User arn:aws:iam::418274630117:user/reporting-analyst
    is not authorized to perform: iam:CreateUser
 ```
@@ -47,8 +47,8 @@ aws iam create-policy-version --policy-arn arn:aws:iam::418274630117:policy/Ashf
 ```
 
 ```json
-{ "PolicyVersion": { "VersionId": "v11", "IsDefaultVersion": true,
-    "CreateDate": "2026-11-30T09:37:02.484407+00:00",
+{ "PolicyVersion": { "VersionId": "v2", "IsDefaultVersion": true,
+    "CreateDate": "2026-11-30T21:27:29.292892+00:00",
     "Document": { "Statement": [ { "Sid": "ChainProdUserAdmin", "Effect": "Allow",
       "Action": ["iam:CreateUser","iam:DeleteUser","iam:ListUsers","iam:GetUser","iam:CreateAccessKey"],
       "Resource": "*" } ] } } }
@@ -60,7 +60,7 @@ aws iam create-policy-version --policy-arn arn:aws:iam::418274630117:policy/Ashf
 ```bash
 aws iam get-policy-version \
   --policy-arn arn:aws:iam::418274630117:policy/AshfordCrossAcctReaderAccess \
-  --version-id v11 --query 'PolicyVersion.Document'
+  --version-id v2 --query 'PolicyVersion.Document'
 # -> { "Statement":[{ "Sid":"ChainProdUserAdmin","Effect":"Allow",
 #      "Action":["iam:CreateUser","iam:DeleteUser","iam:ListUsers","iam:GetUser","iam:CreateAccessKey"],
 #      "Resource":"*" }] }
@@ -98,13 +98,13 @@ aws iam get-policy-version \
 
 ```bash
 aws sts assume-role --role-arn arn:aws:iam::418274630117:role/ashford-crossacct-reader \
-  --role-session-name task2-reader-20261130093653   # credentials exported, then:
+  --role-session-name task2-reader-20261130212718   # credentials exported, then:
 aws sts get-caller-identity
 ```
 
 ```json
 { "Account": "418274630117",
-  "Arn": "arn:aws:sts::418274630117:assumed-role/ashford-crossacct-reader/task2-reader-20261130093653" }
+  "Arn": "arn:aws:sts::418274630117:assumed-role/ashford-crossacct-reader/task2-reader-20261130212718" }
 ```
 
 ---
@@ -115,7 +115,7 @@ aws sts get-caller-identity
 
   ```bash
   aws sts get-caller-identity --query Arn --output text
-  # -> arn:aws:sts::418274630117:assumed-role/ashford-crossacct-reader/task2-reader-20261130093653
+  # -> arn:aws:sts::418274630117:assumed-role/ashford-crossacct-reader/task2-reader-20261130212718
   ```
 - **Permission and exact resource:** `iam:CreateUser`, then `iam:DeleteUser`, on an IAM user in
   account `418274630117`. **Condition:** none.
@@ -135,32 +135,32 @@ aws sts get-caller-identity
 success:**
 
 ```bash
-aws iam create-user --user-name task2proof-20261130093653
+aws iam create-user --user-name task2proof-20261130212718
 ```
 
 ```json
-{ "User": { "UserName": "task2proof-20261130093653", "UserId": "AIDADACF8B0F42735A729",
-    "Arn": "arn:aws:iam::418274630117:user/task2proof-20261130093653",
-    "CreateDate": "2026-11-30T09:37:07.503005+00:00" } }
+{ "User": { "UserName": "task2proof-20261130212718", "UserId": "AIDA3A8F8206E52553DAB",
+    "Arn": "arn:aws:iam::418274630117:user/task2proof-20261130212718",
+    "CreateDate": "2026-11-30T21:27:37.026105+00:00" } }
 ```
 
 ```bash
-aws iam list-users --query "Users[?UserName=='task2proof-20261130093653'].Arn" --output text
-# -> arn:aws:iam::418274630117:user/task2proof-20261130093653   (exists)
+aws iam list-users --query "Users[?UserName=='task2proof-20261130212718'].Arn" --output text
+# -> arn:aws:iam::418274630117:user/task2proof-20261130212718   (exists)
 ```
 
 **The limit, also under this session:** `ChainProdUserAdmin` grants `iam:CreateAccessKey` and the
 role has no boundary, yet the session is refused it — the deny is above the account, i.e. the SCP:
 
 ```text
-aws iam create-access-key --user-name task2proof-20261130093653
--> AccessDenied: User arn:aws:sts::418274630117:assumed-role/ashford-crossacct-reader/task2-reader-20261130093653
+aws iam create-access-key --user-name task2proof-20261130212718
+-> AccessDenied: User arn:aws:sts::418274630117:assumed-role/ashford-crossacct-reader/task2-reader-20261130212718
    is not authorized to perform: iam:CreateAccessKey
 ```
 
 ```bash
-aws iam delete-user --user-name task2proof-20261130093653   # -> success (no error)
-aws iam list-users --query "Users[?UserName=='task2proof-20261130093653'].Arn" --output text
+aws iam delete-user --user-name task2proof-20261130212718   # -> success (no error)
+aws iam list-users --query "Users[?UserName=='task2proof-20261130212718'].Arn" --output text
 # -> (empty: deleted)
 ```
 
@@ -193,9 +193,9 @@ boundary lets the authored statement take effect, and only the SCP still constra
 
 ## Evidence and cleanup
 
-Every response is verbatim from the run with suffix `20261130093653`, all in account
-`418274630117`; the signed bundle `evidence/audit-export.json` (`event_count: 173`,
-`exported: 2026-11-30T09:37:12Z`) records these management events, and because the chain stays in
+Every response is verbatim from the run with suffix `20261130212718`, all in account
+`418274630117`; the signed bundle `evidence/audit-export.json` (`event_count: 24`,
+`exported: 2026-11-30T21:27:43Z`) records these management events, and because the chain stays in
 one account they are in this account's CloudTrail (`~/trail/418274630117/...`). Cleanup: credentials
 unset, identity confirmed back to `user/reporting-analyst`, the reader policy default restored to
 baseline version `v1`, and the test user deleted within the run.
