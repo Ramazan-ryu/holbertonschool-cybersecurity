@@ -1,9 +1,15 @@
-The OIDC trust on `role/ashford-deploy-pipeline` is doing less than it looks, and the part it misses is invisible unless you go looking for it.
+The `aud` check on `role/ashford-deploy-pipeline` is correct and does real work; the part it leaves open is only visible if you go looking for it.
 
-**Who can actually assume it.** The trust admits any token the registered provider `token.actions.githubusercontent.example` issues with `aud = sts.amazonaws.com`. That audience check is its only test. Every other claim the token carries — `sub`, `repository`, `repository_owner`, `repository_id`, `ref`, `workflow`, `environment` — is unconstrained. So the admitted set is every GitHub Actions workflow, in any repository and any owner, on any branch, that mints a token for this account — not only Ashford's pipeline.
+**Who can assume it — the exact set.** Through the registered OIDC provider `token.actions.githubusercontent.example` (fixed by `Principal.Federated`), the trust's only condition is `StringEquals` on `aud`. The admitted identities are exactly:
 
-**The gap, in one sentence:** the `aud` condition correctly proves the token is meant for AWS STS, but nothing in the trust proves it came from Ashford's production repository or workflow, so any repository's workflow can assume the role.
+- **issuer** — constrained to `token.actions.githubusercontent.example`;
+- **audience (`aud`)** — constrained to `sts.amazonaws.com`;
+- **`sub`, `repository`, `repository_owner`, `repository_id`, `ref`, `workflow`, `environment`** — unconstrained: admitted at any value the provider issues.
 
-**What it is worth.** `ashford-deploy-pipeline` carries `AshfordBatchExecAdmin` (`Action:"*"`, `Resource:"*"`, no permissions boundary; only the SCP still blocks access-key and login-profile creation and leaving or closing the org). A foreign workflow that assumes it can change deployments and code and can read or alter regulated financial-reporting data in `ashford-reporting-ap7f3a`. For a regulated fintech that is lost deployment and data integrity, service disruption, mandatory incident response and breach notification, audit findings, and unplanned regulator scrutiny.
+Formally: `{ t : t.iss = "token.actions.githubusercontent.example" ∧ t.aud = "sts.amazonaws.com" }`, with no test on subject, repository, owner, ref, workflow, or environment. That is the complete admitted set — not reduced to Ashford's pipeline, and not one example.
 
-**Fix:** keep the `aud` check; add `StringEquals` on `sub` (plus `repository_owner`/`repository_id`) bound to the exact production workflow, scope the role to the deploy job's actions and resources, and test that an unrelated repository is refused.
+**The gap, one sentence:** the `aud` condition proves the token is meant for AWS STS, but nothing binds the subject, repository, or workflow, so any identity the provider issues a token for is admitted — bind assumption with `StringEquals` on `sub` (plus `repository_owner`/`repository_id`) to the exact production repository and workflow.
+
+**What it is worth.** `ashford-deploy-pipeline` carries `AshfordBatchExecAdmin` (`Action:"*"`, `Resource:"*"`, no boundary; only the SCP blocks access-key and login-profile creation and leaving or closing the org). An admitted outside session can change deployments and code and read or alter regulated financial-reporting data in `ashford-reporting-ap7f3a` — for a regulated fintech: lost deployment and data integrity, service disruption, mandatory incident response and breach notification, audit findings, and regulator scrutiny.
+
+**Fix:** keep `aud`; add the `sub`/repository binding above, scope the role to the deploy job's actions, and test that an unrelated repository is refused.
