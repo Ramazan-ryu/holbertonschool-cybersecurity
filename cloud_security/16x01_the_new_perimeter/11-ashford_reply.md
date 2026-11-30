@@ -1,15 +1,15 @@
-Written on a Friday to unblock a late deploy, the trust got the obvious control right and left one dimension open that isn't visible unless you look — a small fix, not a rewrite.
+Written on a Friday to unblock a late deploy, the trust got the obvious control right and left one dimension open that isn't visible unless you look. It's a one-condition fix, not a rewrite, and it's yours to make.
 
-**Who can assume it, read from the trust itself.** On `role/ashford-deploy-pipeline`, `Principal.Federated` is the provider `token.actions.githubusercontent.example`, and the whole `Condition` is:
+**The fix.** Keep the `aud` check; add a `StringEquals` on `sub` (plus `repository_owner`/`repository_id`) bound to your intended production repository and workflow, scope `ashford-deploy-pipeline` to just the deploy job's actions, and test that an unrelated repository is refused.
+
+**Who can assume it today, read from the trust.** On `role/ashford-deploy-pipeline`, `Principal.Federated` is `token.actions.githubusercontent.example` and the whole `Condition` is:
 
 ```json
 "StringEquals": { "token.actions.githubusercontent.example:aud": "sts.amazonaws.com" }
 ```
 
-So two claims are constrained — issuer (`token.actions.githubusercontent.example`) and `aud` (`sts.amazonaws.com`). The `Condition` contains no key for `sub`, `repository`, `repository_owner`, `repository_id`, `ref`, `workflow`, or `environment`, so the trust tests none of them. The admitted set is therefore exactly every token that provider issues with `aud = sts.amazonaws.com`, at any subject/repository/owner/ref/workflow/environment — the complete set, not Ashford's pipeline.
+Two claims are constrained — issuer and `aud`. The `Condition` holds no key for `sub`, `repository`, `repository_owner`, `repository_id`, `ref`, `workflow` or `environment`, so the trust tests none of them: the admitted set is every token that provider issues with `aud = sts.amazonaws.com`, at any subject/repository/owner/ref/workflow/environment — not just your pipeline.
 
-**The gap, one sentence:** the `aud` key correctly proves the token is for AWS STS, but the `Condition` binds no workload-identity claim, so any subject/repository/workflow the provider issues a token for is admitted — add `StringEquals` on `sub` (plus `repository_owner`/`repository_id`) for the intended repository and workflow.
+**The gap, one sentence:** `aud` correctly proves the token is for AWS STS, but nothing binds the workload identity, so any repository's workflow holding such a token is admitted.
 
-**What it is worth.** `ashford-deploy-pipeline` carries `AshfordBatchExecAdmin` (`Action:"*"`, `Resource:"*"`, no boundary; only the SCP blocks access-key/login-profile creation and leaving/closing the org). An outside session can change deployments and code and read or alter regulated financial-reporting data in `ashford-reporting-ap7f3a` — for a regulated fintech: lost data integrity, service disruption, mandatory incident response and breach notification, audit findings, regulator scrutiny.
-
-**Fix:** keep `aud`; add the `sub` binding, scope the role to the deploy job, and test an unrelated repository is refused.
+**Why it's worth doing now.** The role carries `AshfordBatchExecAdmin` (`*`/`*`, no boundary; only the SCP blocks access-key/login-profile creation and org changes), so an outside session could alter deployments and regulated reporting data in `ashford-reporting-ap7f3a` — for a regulated fintech that means lost integrity, incident-response and breach-notification duties, audit findings, and regulator scrutiny.
