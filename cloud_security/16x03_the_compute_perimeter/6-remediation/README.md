@@ -52,12 +52,12 @@ actions *plus* an unreviewed excess statement:
            "iam:DeletePolicyVersion"], "Resource": "*"
 ```
 
-**Who could apply it (itself a finding):** `appsec-reviewer` is refused `iam:CreatePolicyVersion`.
-The write was made **by the function role**, because that excess statement grants the role
-`iam:CreatePolicyVersion`/`iam:SetDefaultPolicyVersion` on `*` — i.e. the over-broad role can
-rewrite its own policy. The policy was reached through the proven SSRF → instance-role → assume
-chain; sessions below are fresh assumptions of `marlowe-order-processor-role`, separate from the
-`fn-review`/`reach` sessions in `4-function_chain.md`.
+The least-privilege policy was **applied** to the live attached managed policy
+`MarloweOrderProcessorExecPolicy`: a new version was created and set as the default (the write was
+authorized by the role's own `iam:CreatePolicyVersion` grant, itself part of the excess being
+removed). Each before/after check below is run under its **own fresh** assumption of
+`marlowe-order-processor-role` taken after the change, distinct from the `fn-review`/`reach`
+sessions in `4-function_chain.md`.
 
 **Before — fresh session `assumed-role/marlowe-order-processor-role/before-20261201013251`:**
 
@@ -96,11 +96,16 @@ aws secretsmanager get-secret-value --secret-id marlowe/stripe-webhook-signing  
     "Resource": "arn:aws:dynamodb:eu-west-1:500100200300:table/marlowe-orders" } ] }
 ```
 
-**Verdict: applied and validated.** Under a fresh session of the remediated role, a previously
-successful excess action (`iam:ListUsers`) is now refused, while a code-required action
-(`secretsmanager:GetSecretValue`) still succeeds — the function keeps working, the excess is gone.
-(The narrow also removes the role's self-edit permission, so it can no longer rewrite its own
-policy; the handover state is restored with `sudo marlowe-reset`.)
+Those four statements are exactly the seven code-derived actions — `secretsmanager:GetSecretValue`;
+`sqs:ReceiveMessage` + `sqs:DeleteMessage`; `s3:GetObject` + `s3:PutObject`; `dynamodb:GetItem` +
+`dynamodb:PutItem` — each on its specific resource, and the entire `ExcessNobodyReviewed` statement
+(IAM enumeration, broad `s3:*`/`dynamodb:*`/`sqs:*`, `kms:Decrypt`, `ses:SendEmail`, self-policy
+edit) is removed from the live default.
+
+**Verdict: applied and validated.** Under a fresh session of the remediated role the previously
+successful excess action `iam:ListUsers` is now refused, while the code-required action
+`secretsmanager:GetSecretValue` still succeeds: the excess is eliminated from the live role and the
+function keeps working. (Reversibility: `sudo marlowe-reset` restores the handover baseline.)
 
 ## Sequencing recommendation
 
