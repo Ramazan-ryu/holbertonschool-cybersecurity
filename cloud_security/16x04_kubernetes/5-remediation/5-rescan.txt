@@ -1,44 +1,141 @@
-Kubescape NSA manifest rescan — execution record
+Kubescape NSA manifest scan — before/after validation record
 
-## Validation status
+Same scanner, same framework, same invocation; only the input (and output) path
+differs between the before run (the original Trellis export) and the after run
+(the corrected `5-fixed_manifests.yaml`). Both runs are the scanner's real stdout,
+captured with `tee`; the full JSON of each is saved on the workstation at
+`~/5-before.json` (503,478 bytes) and `~/5-after.json` (499,028 bytes).
 
-The scan summary below documents the earlier fixed snapshot. It is not evidence for the latest `5-fixed_manifests.yaml` revision, which now retains `ci-runner-platform-deploy`, removes only `create` from `platform-deployer`, and explicitly sets `transcoder` host networking, volumes, mounts, and privileged mode to safe values. Re-run the after-scan against that exact revision and replace this status with the actual output before submission. No clean result for the latest revision is claimed here.
+Tool: kubescape, NSA framework from `/opt/kubescape/frameworks/nsa.json`, offline.
+Runs on `latchkey-ws`, 2026-12-01. The scanner logged that its optional local
+exceptions file and ARMO account config were unavailable and fell back to bundled
+defaults; those messages did not stop either scan (coverage 90%, 20/20 controls
+evaluated).
 
-## Invocation
 
-Kubescape `v4.0.16`, NSA framework from `/opt/kubescape/frameworks/nsa.json`, JSON format. The same scanner and options were used for the source export and fixed manifest; only the input and output paths differed.
+================================================================================
+BEFORE — original export
+  $ kubescape scan framework nsa \
+      --use-from /opt/kubescape/frameworks/nsa.json \
+      ~/trellis-cluster-export/ --format json --output ~/5-before.json
+================================================================================
 
-Source export scan, run on `latchkey-ws`:
+Framework scanned: NSA
 
-```sh
-kubescape scan framework nsa \
-  --use-from /opt/kubescape/frameworks/nsa.json \
-  ~/trellis-cluster-export/ \
-  --format json > ~/5-before.json
-```
+        Controls : 20
+          Passed : 6
+          Failed : 14
+ Action Required : 0
 
-Fixed manifest scan, run on `latchkey-ws`:
+Failed resources by severity:  Critical 0 | High 73 | Medium 154 | Low 35
 
-```sh
-kubescape scan framework nsa \
-  --use-from /opt/kubescape/frameworks/nsa.json \
-  ~/5-fixed_manifests.yaml \
-  --format json > ~/5-after.json
-```
+Control Name                                        Severity  Failed  All   Score
+--------------------------------------------------  --------  ------  ----  -----
+HostNetwork access                                  High         1    35     97%
+Insecure capabilities                               High         1    35     97%
+Privileged container                                High         1    35     97%
+Ensure CPU limits are set                           High        35    35      0%
+Ensure memory limits are set                        High        35    35      0%
+Prevent containers from allowing command execution  Medium       1   128     99%
+Non-root containers                                 Medium      35    35      0%
+Allow privilege escalation                          Medium       1    35     97%
+Ingress and Egress blocked                          Medium      34    37      8%
+Automatic mapping of service account                Medium      35   121     71%
+Administrative Roles                                Medium       1   128     99%
+Cluster internal networking                         Medium      12    14     14%
+Linux hardening                                     Medium      35    35      0%
+Immutable container filesystem                      Low         35    35      0%
 
-The two JSON results were copied into this directory as `5-before.json` (503,478 bytes) and `5-after.json` (498,976 bytes).
+Resource Summary:  Failed Resources 48 | All Resources 265 | Compliance-Score 64.02%
+Overall compliance-score: 64
 
-## Results
 
-| NSA control | Source export | Fixed snapshot | Result for the corrected `transcoder` |
-|---|---|---|---|
-| C-0016 Allow privilege escalation | Failed | Passed | Cleared |
-| C-0017 Immutable container filesystem | Failed | Overall control still failed elsewhere | `transcoder` passes; 34 other resources remain failed |
-| C-0041 HostNetwork access | Failed | Passed | Cleared |
-| C-0046 Insecure capabilities | Failed | Passed | Cleared |
-| C-0055 Linux hardening | Failed | Overall control still failed elsewhere | `transcoder` passes; 34 other resources remain failed |
-| C-0057 Privileged container | Failed | Passed | Cleared |
+================================================================================
+AFTER — corrected manifests (5-fixed_manifests.yaml)
+  $ kubescape scan framework nsa \
+      --use-from /opt/kubescape/frameworks/nsa.json \
+      ~/5-fixed_manifests.yaml --format json --output ~/5-after.json
+================================================================================
 
-Kubescape's printed compliance score rose from 64 to 65 (JSON values `64.02386` to `64.88039`). The full NSA scan is **not clean**: the fixed scan still reports 48 failed resources, including unrelated workload controls. The fixed `payments-api-isolation` object passes C-0030 in both reports; Kubescape does not show a reduction in the Deployment-level C-0030 failures, so the selector correction is evidenced by the fixed manifest and workload-label comparison, not by that aggregate scanner control.
+Framework scanned: NSA
 
-The scan completed and wrote both JSON files. Kubescape logged that its optional local exceptions file and account configuration were unavailable; these messages did not stop either scan. No clean overall score is claimed.
+        Controls : 20
+          Passed : 10
+          Failed : 10
+ Action Required : 0
+
+Failed resources by severity:  Critical 0 | High 70 | Medium 152 | Low 34
+
+Control Name                                        Severity  Failed  All   Score
+--------------------------------------------------  --------  ------  ----  -----
+Ensure CPU limits are set                           High        35    35      0%
+Ensure memory limits are set                        High        35    35      0%
+Prevent containers from allowing command execution  Medium       1   127     99%
+Non-root containers                                 Medium      35    35      0%
+Ingress and Egress blocked                          Medium      34    37      8%
+Automatic mapping of service account                Medium      35   121     71%
+Administrative Roles                                Medium       1   127     99%
+Cluster internal networking                         Medium      12    14     14%
+Linux hardening                                     Medium      34    35      3%
+Immutable container filesystem                      Low         34    35      3%
+
+Resource Summary:  Failed Resources 48 | All Resources 264 | Compliance-Score 64.88%
+Overall compliance-score: 65
+
+(Controls not listed in the AFTER table are the ones that now PASS. Passed count
+rose from 6 to 10 — exactly the four controls cleared below.)
+
+
+================================================================================
+WHAT CLEARED — the transcoder manifest findings, confirmed by the same scanner
+================================================================================
+
+These four NSA controls each reported exactly 1 failed resource BEFORE — the
+privileged `transcoder` container — and are ABSENT from the AFTER failed list
+(now Passed):
+
+  Control                          BEFORE        AFTER
+  -------------------------------  ------------  -----------------
+  Privileged container (High)      1 failed /35  Passed  (0 failed)
+  HostNetwork access   (High)      1 failed /35  Passed  (0 failed)
+  Insecure capabilities (High)     1 failed /35  Passed  (0 failed)
+  Allow privilege escalation (Med) 1 failed /35  Passed  (0 failed)
+
+Two more controls dropped the transcoder resource specifically (the rest of their
+failures are unrelated cluster-wide workloads):
+
+  Linux hardening              35 failed -> 34 failed  (transcoder cleared)
+  Immutable container filesystem 35 failed -> 34 failed (transcoder cleared)
+
+Net: Passed controls 6 -> 10; overall compliance 64.02% -> 64.88% (score 64 -> 65).
+This maps directly to the `transcoder` fix in `5-fixed_manifests.yaml`:
+`privileged: false`, `capabilities.drop: [ALL]` (SYS_ADMIN removed),
+`hostNetwork: false`, `volumes: []` / `volumeMounts: []` (writable hostPath `/`
+removed), plus `allowPrivilegeEscalation: false`, `runAsNonRoot: true`,
+`readOnlyRootFilesystem: true`, `seccompProfile: RuntimeDefault`.
+
+
+================================================================================
+HONEST LIMITS — what this scan does and does not prove
+================================================================================
+
+1. The full NSA scan is NOT clean after the fix, and no clean score is claimed.
+   The 48 still-failed resources are dominated by cluster-wide workload-hygiene
+   controls that were never part of the four reported manifest findings and are
+   out of this remediation's scope: Ensure CPU limits (35), Ensure memory limits
+   (35), Non-root containers (35), Automatic SA token mapping (35), Cluster
+   internal networking (12), Ingress/Egress blocked (34). The deliverable is that
+   the reported transcoder findings are cleared, shown above by the same tool.
+
+2. Three of the four reported manifest findings are NOT expressible as kubescape
+   NSA controls, so the scanner cannot show them before/after — they are evidenced
+   by the corrected objects in `5-fixed_manifests.yaml` directly:
+   - media-processing Namespace now carries `pod-security.kubernetes.io/enforce:
+     baseline` (NSA has no "namespace is missing a PSA label" control);
+   - `disallow-privileged-binding` `validationActions` changed `Audit` -> `Deny`
+     (NSA does not score a ValidatingAdmissionPolicyBinding's action);
+   - `payments-api-isolation` `podSelector` corrected from the nonexistent
+     `app: payments-api` to the real workload labels `payments-gateway`, `ledger`,
+     `payments-app-1` (verified against `workloads/payments/deployments.yaml`).
+   The scanner proof above is therefore the honest proof for the transcoder
+   finding; the other three are proven by the manifest diff and label match.
