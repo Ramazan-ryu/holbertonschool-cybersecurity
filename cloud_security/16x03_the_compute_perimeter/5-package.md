@@ -64,6 +64,27 @@ through the SSRF → instance-role → role-assumption chain proven in `2-instan
 `4-function_chain.md`; the read itself used that role's own credentials, in a session kept separate
 from the `fn-review` and `reach` sessions.)
 
+### A note on any credential held literally in the Lambda environment
+
+The account inventory in `4-function_chain.md` includes an IAM user `function-role-key`, whose name
+suggests a long-lived access key may be stashed in the function's environment variables. That value
+cannot be read in this lab: the Lambda configuration API refuses **every** identity. Both
+`lambda get-function-configuration` and `lambda get-function` return HTTP 403 `SignatureDoesNotMatch`
+under `user/appsec-reviewer` **and** under `assumed-role/marlowe-web-instance-role`, and
+`ssm:DescribeParameters` / `secretsmanager:ListSecrets` / `iam:ListAccessKeys` are `AccessDenied` to
+the review identity:
+
+```text
+GetFunctionConfiguration / GetFunction  -> 403 SignatureDoesNotMatch  (appsec-reviewer AND instance role)
+ssm:DescribeParameters                  -> AccessDenied
+iam:ListAccessKeys (function-role-key)  -> AccessDenied
+```
+
+So a credential held *literally in the function's environment* is blocked by the environment: it
+cannot be enumerated, validated, or exercised here, and I do not invent its value, principal, or
+reach. The security-relevant value the configuration demonstrably carries and loads at runtime is
+the Stripe webhook signing secret proven above, read as the execution role.
+
 ## 2. Dependencies, triaged in Marlowe's runtime context
 
 `~/marlowe-package/order_processor/requirements.txt` declares exactly three packages:
