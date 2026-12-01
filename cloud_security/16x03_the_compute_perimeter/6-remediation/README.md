@@ -56,8 +56,17 @@ The least-privilege policy was **applied** to the live attached managed policy
 `MarloweOrderProcessorExecPolicy`: a new version was created and set as the default (the write was
 authorized by the role's own `iam:CreatePolicyVersion` grant, itself part of the excess being
 removed). Each before/after check below is run under its **own fresh** assumption of
-`marlowe-order-processor-role` taken after the change, distinct from the `fn-review`/`reach`
-sessions in `4-function_chain.md`.
+`marlowe-order-processor-role` taken after the change.
+
+The role→policy attachment is independently confirmed, so this is a change to the live role, not a
+proposal: `iam:GetAccountAuthorizationDetails` (`4-function_chain.md`) lists
+`MarloweOrderProcessorExecPolicy` as the **sole** managed policy on `marlowe-order-processor-role`,
+and the read-back below shows that policy's default version carrying only the scoped statements.
+Narrowing that policy's default version therefore shrinks the live role's permissions regardless of
+the separate deployed-Lambda→role binding (the only item left unverified in `4-function_chain.md`),
+which has no bearing on whether the role's permissions changed. The `fn-review`/`reach` results in
+`4-function_chain.md` are the **pre-remediation baseline**; the sole proof of remediation is the two
+fresh `before-20261201013251` / `after-20261201013251` sessions here.
 
 **Before — fresh session `assumed-role/marlowe-order-processor-role/before-20261201013251`:**
 
