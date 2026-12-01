@@ -8,6 +8,69 @@ spec:
   - Deny
   matchResources: {}
 ---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: media-processing
+  labels:
+    pod-security.kubernetes.io/enforce: baseline
+    pod-security.kubernetes.io/warn: restricted
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: payments-api-isolation
+  namespace: payments
+spec:
+  podSelector:
+    matchExpressions:
+    - key: app
+      operator: In
+      values:
+      - payments-gateway
+      - ledger
+      - payments-app-1
+  policyTypes:
+  - Ingress
+  - Egress
+  ingress: []
+  egress: []
+---
+# Hardened version of the exported media-processing/transcoder Deployment; see 5-cost.md.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: transcoder
+  namespace: media-processing
+  labels: &id001
+    app: transcoder
+spec:
+  replicas: 1
+  selector:
+    matchLabels: *id001
+  template:
+    metadata:
+      labels: *id001
+    spec:
+      serviceAccountName: media-worker
+      automountServiceAccountToken: true
+      hostNetwork: false
+      volumes: []
+      containers:
+      - name: app
+        image: registry.trellis.internal/media-processing/transcoder:1.0.0
+        volumeMounts: []
+        securityContext:
+          privileged: false
+          allowPrivilegeEscalation: false
+          runAsNonRoot: true
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop:
+            - ALL
+          seccompProfile:
+            type: RuntimeDefault
+---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -323,14 +386,6 @@ metadata:
 apiVersion: v1
 kind: Namespace
 metadata:
-  name: media-processing
-  labels:
-    pod-security.kubernetes.io/enforce: baseline
-    pod-security.kubernetes.io/warn: restricted
----
-apiVersion: v1
-kind: Namespace
-metadata:
   name: monitoring
   labels:
     pod-security.kubernetes.io/enforce: baseline
@@ -374,26 +429,6 @@ spec:
     - podSelector:
         matchLabels:
           app: billing-worker
----
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata:
-  name: payments-api-isolation
-  namespace: payments
-spec:
-  podSelector:
-    matchExpressions:
-    - key: app
-      operator: In
-      values:
-      - payments-gateway
-      - ledger
-      - payments-app-1
-  policyTypes:
-  - Ingress
-  - Egress
-  ingress: []
-  egress: []
 ---
 namespace: default
 labels:
@@ -4308,41 +4343,6 @@ spec:
         image: registry.trellis.internal/legacy-billing-migration/legacybill-app-1:1.0.0
         securityContext:
           allowPrivilegeEscalation: false
----
-# Hardened version of the exported media-processing/transcoder Deployment; see 5-cost.md.
-apiVersion: apps/v1
-kind: Deployment
-metadata:
-  name: transcoder
-  namespace: media-processing
-  labels: &id001
-    app: transcoder
-spec:
-  replicas: 1
-  selector:
-    matchLabels: *id001
-  template:
-    metadata:
-      labels: *id001
-    spec:
-      serviceAccountName: media-worker
-      automountServiceAccountToken: true
-      hostNetwork: false
-      volumes: []
-      containers:
-      - name: app
-        image: registry.trellis.internal/media-processing/transcoder:1.0.0
-        volumeMounts: []
-        securityContext:
-          privileged: false
-          allowPrivilegeEscalation: false
-          runAsNonRoot: true
-          readOnlyRootFilesystem: true
-          capabilities:
-            drop:
-            - ALL
-          seccompProfile:
-            type: RuntimeDefault
 ---
 apiVersion: apps/v1
 kind: Deployment
