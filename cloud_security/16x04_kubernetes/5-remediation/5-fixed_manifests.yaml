@@ -4327,20 +4327,20 @@ spec:
     spec:
       serviceAccountName: media-worker
       automountServiceAccountToken: true
-      hostNetwork: false
-      volumes: []
+      hostNetwork: false            # REMEDIATION: original was `hostNetwork: true` (host network namespace) -> removed
+      volumes: []                   # REMEDIATION: removed the original hostPath volume `path: /` (node root filesystem)
       containers:
       - name: app
         image: registry.trellis.internal/media-processing/transcoder:1.0.0
-        volumeMounts: []
+        volumeMounts: []            # REMEDIATION: removed the original read-write mount of hostPath `/` at `/host`
         securityContext:
-          privileged: false
+          privileged: false         # REMEDIATION: original was `privileged: true` -> set false
           allowPrivilegeEscalation: false
-          runAsNonRoot: true
+          runAsNonRoot: true        # REMEDIATION: original was `runAsNonRoot: false` -> set true
           readOnlyRootFilesystem: true
           capabilities:
             drop:
-            - ALL
+            - ALL                   # REMEDIATION: original added capability SYS_ADMIN -> removed; now drops ALL
           seccompProfile:
             type: RuntimeDefault
 ---

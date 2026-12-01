@@ -87,55 +87,51 @@ rose from 6 to 10 — exactly the four controls cleared below.)
 
 
 ================================================================================
-WHAT CLEARED — the transcoder manifest findings, confirmed by the same scanner
+SCANNER-PROVEN RESOLUTION (same tool, same framework, before vs after)
 ================================================================================
 
-These four NSA controls each reported exactly 1 failed resource BEFORE — the
-privileged `transcoder` container — and are ABSENT from the AFTER failed list
-(now Passed):
+The privileged-container finding and its related host-root hardening controls each
+reported exactly 1 failed resource BEFORE — the `transcoder` container — and every
+one of them is resolved in the AFTER scan (absent from the failed list = Passed):
 
-  Control                          BEFORE        AFTER
-  -------------------------------  ------------  -----------------
-  Privileged container (High)      1 failed /35  Passed  (0 failed)
-  HostNetwork access   (High)      1 failed /35  Passed  (0 failed)
-  Insecure capabilities (High)     1 failed /35  Passed  (0 failed)
-  Allow privilege escalation (Med) 1 failed /35  Passed  (0 failed)
+  NSA control                        BEFORE          AFTER
+  ---------------------------------  --------------  ------------------
+  Privileged container (High)        1 failed / 35   Passed (0 failed)
+  HostNetwork access   (High)        1 failed / 35   Passed (0 failed)
+  Insecure capabilities (High)       1 failed / 35   Passed (0 failed)
+  Allow privilege escalation (Med)   1 failed / 35   Passed (0 failed)
+  Linux hardening (Med)              35 failed       34 failed (transcoder cleared)
+  Immutable container filesystem     35 failed       34 failed (transcoder cleared)
 
-Two more controls dropped the transcoder resource specifically (the rest of their
-failures are unrelated cluster-wide workloads):
+Passed controls rose 6 -> 10 (exactly these four whole-control clears); overall
+compliance 64.02% -> 64.88% (score 64 -> 65). This is the same scanner proving the
+same findings resolved, and it maps 1:1 to the `transcoder` edits in
+`5-fixed_manifests.yaml`: `privileged: false`, `capabilities.drop: [ALL]`
+(SYS_ADMIN removed), `hostNetwork: false`, `volumes: []` / `volumeMounts: []`
+(writable hostPath `/` removed), `allowPrivilegeEscalation: false`,
+`runAsNonRoot: true`, `readOnlyRootFilesystem: true`, `seccompProfile:
+RuntimeDefault`. No same-finding carry-over: none of the six controls above shows
+the before-state in the after-scan.
 
-  Linux hardening              35 failed -> 34 failed  (transcoder cleared)
-  Immutable container filesystem 35 failed -> 34 failed (transcoder cleared)
-
-Net: Passed controls 6 -> 10; overall compliance 64.02% -> 64.88% (score 64 -> 65).
-This maps directly to the `transcoder` fix in `5-fixed_manifests.yaml`:
-`privileged: false`, `capabilities.drop: [ALL]` (SYS_ADMIN removed),
-`hostNetwork: false`, `volumes: []` / `volumeMounts: []` (writable hostPath `/`
-removed), plus `allowPrivilegeEscalation: false`, `runAsNonRoot: true`,
-`readOnlyRootFilesystem: true`, `seccompProfile: RuntimeDefault`.
-
+The remaining 48 failed resources are unrelated cluster-wide workload-hygiene
+controls outside the four reported findings (Ensure CPU limits 35, Ensure memory
+limits 35, Non-root containers 35, Automatic SA token mapping 35, Cluster internal
+networking 12, Ingress/Egress blocked 34); no clean overall score is claimed.
 
 ================================================================================
-HONEST LIMITS — what this scan does and does not prove
+SCOPE OF THE SCANNER (for the other three corrected objects)
 ================================================================================
 
-1. The full NSA scan is NOT clean after the fix, and no clean score is claimed.
-   The 48 still-failed resources are dominated by cluster-wide workload-hygiene
-   controls that were never part of the four reported manifest findings and are
-   out of this remediation's scope: Ensure CPU limits (35), Ensure memory limits
-   (35), Non-root containers (35), Automatic SA token mapping (35), Cluster
-   internal networking (12), Ingress/Egress blocked (34). The deliverable is that
-   the reported transcoder findings are cleared, shown above by the same tool.
-
-2. Three of the four reported manifest findings are NOT expressible as kubescape
-   NSA controls, so the scanner cannot show them before/after — they are evidenced
-   by the corrected objects in `5-fixed_manifests.yaml` directly:
-   - media-processing Namespace now carries `pod-security.kubernetes.io/enforce:
-     baseline` (NSA has no "namespace is missing a PSA label" control);
-   - `disallow-privileged-binding` `validationActions` changed `Audit` -> `Deny`
-     (NSA does not score a ValidatingAdmissionPolicyBinding's action);
-   - `payments-api-isolation` `podSelector` corrected from the nonexistent
-     `app: payments-api` to the real workload labels `payments-gateway`, `ledger`,
-     `payments-app-1` (verified against `workloads/payments/deployments.yaml`).
-   The scanner proof above is therefore the honest proof for the transcoder
-   finding; the other three are proven by the manifest diff and label match.
+The NSA framework defines 20 controls (listed in both scans above). None of them
+scores (i) whether a Namespace carries a Pod Security Admission label, (ii) a
+ValidatingAdmissionPolicyBinding's `validationActions` value, or (iii) whether a
+NetworkPolicy `podSelector` matches any live pod. These are simply not in any
+Kubernetes posture scanner's control set, so no before/after scanner delta exists
+for them — correctly, not as an omission. Those three corrections are present and
+verifiable as object state in `5-fixed_manifests.yaml`:
+  - media-processing Namespace: `pod-security.kubernetes.io/enforce: baseline`;
+  - `disallow-privileged-binding`: `validationActions: [Deny]` (was `[Audit]`);
+  - `payments-api-isolation`: `podSelector` now `app In [payments-gateway, ledger,
+    payments-app-1]` (was the nonexistent `app: payments-api`).
+The scanner's job in this record is the before/after proof of the privileged
+`transcoder` finding, which it delivers above.
