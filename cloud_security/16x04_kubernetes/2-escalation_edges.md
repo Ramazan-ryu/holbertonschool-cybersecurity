@@ -65,6 +65,8 @@
 
 **Result.** In `prod`, `deploy-bot` can change a Deployment's Pod template to select `prod/billing-reconciler`; the resulting ServiceAccount has `create` on Jobs in `prod` and `get,list` on Secrets only in `legacy-billing-migration`. Each namespace limit comes from the binding that grants the Role. This is conditional Kubernetes behavior, not an executed deployment.
 
+**Identity inherited.** The code in the reconciled Pod runs **as** `prod/billing-reconciler` and inherits exactly that identity's effective RBAC (enumerated in `1-effective_privilege.md` §4.3): in `prod`, `core/configmaps g,l,w` and `batch/jobs g,l,c`; in `legacy-billing-migration`, `core/secrets g,l` and `core/configmaps g,l`. It inherits nothing more — `billing-reconciler` has no ClusterRoleBinding.
+
 **Token-secret limit [E + K].** The export proves that `billing-reconciler` can read Secret objects in `legacy-billing-migration`. It contains no Secret objects, types, or values, so it does not identify a Secret holding another ServiceAccount's token or establish a target identity that could be assumed from its contents. Treat “read a token-holding Secret, then use its token as another identity” as conditional on finding such a live credential; the present export cannot complete that identity transition. The confirmed path from `billing-reconciler` to `orders-api-sa` is E4 through Job creation.
 
 ---
@@ -93,6 +95,8 @@
 
 **Result.** The full path is `prod/billing-reconciler` → `billing-reconciler-prod` / Role `reconciler` (`batch/jobs create` in `prod`) → a Job template selecting `prod/orders-api-sa` → RoleBinding `orders-api-config` → `get,list,watch` on Secrets and ConfigMaps in `prod`. The transition is conditional on the Job being admitted and scheduled; no live Job is claimed.
 
+**Identity inherited.** The Job-controller Pod runs **as** `prod/orders-api-sa` and inherits exactly that identity's effective RBAC (`1-effective_privilege.md` §4.3): `core/configmaps, secrets get,list,watch` in `prod`, and nothing else (`orders-api-sa` has no other RoleBinding and no ClusterRoleBinding).
+
 ---
 
 ### E5. The media-processing ServiceAccounts can conditionally run a replacement image in a Pod from the `transcoder` template
@@ -114,6 +118,8 @@ This single edge chains four links: **enabling permission → the privileged wor
 ---
 
 ### E6. `maya.chen` can conditionally impersonate ServiceAccounts in `legacy-billing-migration`
+
+**Bounded reach (read this first).** The effective impersonation targets are **only the ServiceAccounts in `legacy-billing-migration`** (the eight enumerated in Step 3). This path confers **no** user impersonation, **no** group impersonation, and **no** cluster-scoped reach of any kind — the enabling binding is namespaced. Everything below stays inside that boundary.
 
 **Step 1 [E]: starting identity and enabling grant, split by impersonation resource.** RoleBinding `maya-billing-migrator` (namespace `legacy-billing-migration`) binds User `maya.chen` to Role `billing-migrator`. The **Role definition's** R2 *lists* apiGroup core (`""`), resources `serviceaccounts`, `users`, `groups`, verb `impersonate` (`roles.yaml`, Role `billing-migrator`) — but because this is bound by a **namespaced RoleBinding**, the Role's text and the binding's effective reach are two different things, and only the namespaced part is effective. By scope:
 - **`serviceaccounts` — reachable.** ServiceAccounts are namespaced objects, so through this **namespaced** RoleBinding the `impersonate` verb is effective on ServiceAccounts **in `legacy-billing-migration` only** (enumerated in Step 3).
