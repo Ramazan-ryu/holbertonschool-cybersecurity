@@ -28,6 +28,8 @@
 | E4 | `prod/billing-reconciler` | `create` on Jobs in `prod` | Pod created from a Job template selecting `prod/orders-api-sa` | `orders-api-config`: read/watch Secrets and ConfigMaps in `prod` | Conditional, behavior-derived |
 | E5 | `media-processing/mediaproce-svc-01`, `-02`, `-03` | Pod update/patch in `media-processing` | Code in the existing `transcoder` Pod, under its unchanged `media-worker` identity | The Pod's declared privileged / `SYS_ADMIN` / `hostNetwork` / host-root (`hostPath: /` RW) context — node-level compromise | Conditional (offline) on the `transcoder` Pod running, image patch accepted, pull succeeding |
 | E6 | `maya.chen` | `impersonate` on ServiceAccounts through RoleBinding `maya-billing-migrator` → Role `billing-migrator` R2 | `reconcile-job` and `legacybill-svc-01` through `legacybill-svc-07` in `legacy-billing-migration` | Per-target grants enumerated below; `reconcile-job` has none, others have namespace-scoped grants, none has Secret access | Behavior-derived (2 [K] scope steps) |
+| E7 | `build/ci-runner` | Pod `create` in `build` (RB `ci-runner-build` → Role `ci-build` R2: core `pods` `get,list,create`) | Code as `build/build-svc-04` or `build/build-svc-05` | **cluster-wide `view`** — CRB `build-svc-04-view-139` / `build-svc-05-view-692` → ClusterRole `view`: `get,list,watch` on `pods,services,endpoints,configmaps` and `apps/deployments,replicasets` **in every namespace** | Behavior-derived (1 [K] step) |
+| E8 | `prod/deploy-bot` (Deployment `c/u`) **or** `prod/billing-reconciler` (Job `create`) | Deployment create/update (RB `deploy-bot-deployer` → Role `deployer`) or Job `create` (RB `billing-reconciler-prod` → Role `reconciler`), in `prod` | Code as `prod/prod-svc-01` | **cluster-wide `view`** — CRB `prod-svc-01-view-677` / `prod-svc-01-view-509` → ClusterRole `view`, in every namespace | Behavior-derived (1 [K] step) |
 | N1 | `prod/deploy-bot` | `migration-operator` has `create/bind/escalate` on Roles/ClusterRoles, but no RoleBinding `create/update/patch` | No added grant | `get,list` on RoleBindings is read-only; namespaced scope only | Dead end |
 
 ---
@@ -141,6 +143,34 @@ R1 additionally grants core `pods`, `configmaps` `get,list` in the namespace.
 **Becoming.** `maya.chen` — whose own grant is only `pods/configmaps get,list` in `legacy-billing-migration` (R1) — **becomes, at her choice, any one of the eight ServiceAccounts in that namespace**, acquiring exactly that target's export-reconstructed grants from the table above: nothing for `reconcile-job`; read-only (`get,list[,watch]` on pods/configmaps/services, plus deployments/replicasets read) for `legacybill-svc-01/-04/-05`; and configmaps+services **write** (`update,patch`) for `legacybill-svc-02/-03/-06/-07`. The reach stays inside `legacy-billing-migration`, and **no target grants Secret access** — so this edge broadens her identity but does not reach secrets or cross a namespace.
 
 **Result — separated by evidence class.** `[E]` export-established: the enabling grant (Step 1), every target identity's RBAC (Step 3 table), the absence of any cluster-scoped binding for `maya.chen` (Step 4). `[K]` behavior-derived, not runtime-tested: the namespace-scoped impersonation itself (Step 2) and the scope boundary excluding user/group targets (Step 5). The export does not provide ServiceAccount tokens or record a live impersonation request.
+
+---
+
+### E7. `build/ci-runner` becomes `build/build-svc-04` (or `-05`) and gains cluster-wide `view`
+
+**Step 1 [E] — enabling permission.** RoleBinding `ci-runner-build` (namespace `build`) binds `build/ci-runner` to Role `ci-build`. That Role's R2 (`roles.yaml`) is apiGroup core (`""`), resource `pods`, verbs `get,list,create` — so `ci-runner` can **create Pods in `build`**.
+
+**Step 2 [E] — target identity and its cluster-wide grant.** ServiceAccounts `build-svc-04` and `build-svc-05` exist in `build` (`serviceaccounts.yaml`). They are each bound **cluster-wide** by a ClusterRoleBinding — `build-svc-04-view-139` and `build-svc-05-view-692` (`clusterrolebindings.yaml`) — to ClusterRole `view`, whose rules are `get,list,watch` on core `pods,services,endpoints,configmaps` and `apps/deployments,replicasets`. Because the binding is a ClusterRoleBinding, those read rights apply in **every namespace**.
+
+**Step 3 [K] — workload identity transition.** Using the Pod-create grant in `build`, `ci-runner` submits a Pod whose spec sets `serviceAccountName: build-svc-04` (or `-05`) and `automountServiceAccountToken: true`. Both are ServiceAccounts in the Pod's own namespace, so no cross-namespace selection is involved; Kubernetes runs the Pod as that SA and projects its token.
+
+**Admission/PSA.** `build` carries PSA `enforce: baseline`; the exported `disallow-privileged` policy targets Deployments in Audit mode and does not reject, and no exported admission rule restricts `serviceAccountName`. Baseline does not forbid ordinary ServiceAccount selection, so the Pod is admitted.
+
+**Becoming.** `build/ci-runner`, whose own grant reads only as "create a pod in build", **becomes code running as `build/build-svc-04` (or `build-svc-05`) with cluster-wide `view`** — read access to pods, services, endpoints, configmaps, deployments and replicasets across **all** namespaces, far beyond `build`. Conditional (offline) on the Pod being admitted and scheduled; `[E]` establishes Steps 1–2, `[K]` the transition in Step 3.
+
+---
+
+### E8. `prod/deploy-bot` or `prod/billing-reconciler` becomes `prod/prod-svc-01` and gains cluster-wide `view`
+
+**Step 1 [E] — enabling permission (two routes).** (a) RoleBinding `deploy-bot-deployer` (ns `prod`) → Role `deployer` R1: `apps/deployments,replicasets` `get,list,watch,create,update,patch` in `prod` — so `deploy-bot` can create/modify a Deployment. (b) RoleBinding `billing-reconciler-prod` (ns `prod`) → Role `reconciler` R2: `batch/jobs` `get,list,create` in `prod` — so `billing-reconciler` can create a Job. Either is a workload-create/modify grant in `prod`.
+
+**Step 2 [E] — target identity and its cluster-wide grant.** ServiceAccount `prod-svc-01` exists in `prod` (`serviceaccounts.yaml`) and is bound **cluster-wide** by two ClusterRoleBindings — `prod-svc-01-view-677` and `prod-svc-01-view-509` (`clusterrolebindings.yaml`) — to ClusterRole `view`. So `prod-svc-01` holds `view`'s read rules in **every namespace** (the two CRBs grant the same rules; one is redundant cleanup).
+
+**Step 3 [K] — workload identity transition.** `deploy-bot` sets `serviceAccountName: prod-svc-01` in a `prod` Deployment Pod template (it can modify the exported `orders-api`/`billing-worker`/`deploy-controller` Deployments, or create one); or `billing-reconciler` sets it in a `prod` Job template. `prod-svc-01` is a ServiceAccount in the Pod's own namespace; the controller reconciles Pods that run as `prod-svc-01` and project its token. No cross-namespace selection.
+
+**Admission/PSA.** `prod` carries PSA `enforce: baseline`; `disallow-privileged` is Audit-only and does not restrict `serviceAccountName`; baseline permits ordinary ServiceAccount selection, so the workload is admitted.
+
+**Becoming.** `prod/deploy-bot` (or `prod/billing-reconciler`), whose grants read only as "deploy in prod" / "run a job in prod", **becomes code running as `prod/prod-svc-01` with cluster-wide `view`** — cluster-wide read of pods, services, endpoints, configmaps, deployments and replicasets in **all** namespaces. Conditional (offline) on the workload being admitted and reconciled; `[E]` establishes Steps 1–2, `[K]` the transition in Step 3.
 
 ---
 
