@@ -1,0 +1,5 @@
+powershell.exe PID 3040, PPID 2624 — runs C:\Windows\Temp\c2listener.ps1
+powershell.exe PID 1676, PPID 2624 — runs C:\Windows\Temp\c2client.ps1
+benign_loader.exe PID 2596, PPID 2624 — in psscan, not pslist; unlinked/terminated
+powershell.exe PID 612, PPID 1676 — 0 threads, instant exit, child of c2client
+WerFault.exe PID 1396, PPID 1676 — crash of the c2client PowerShell
