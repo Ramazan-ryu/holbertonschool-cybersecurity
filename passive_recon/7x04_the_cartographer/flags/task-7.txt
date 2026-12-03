@@ -1,0 +1,44 @@
+student@ip-10-42-234-4:~/passive_recon/7x04_the_cartographer/recon_tool$ ./recon.py --domain cartograph.example --module portscan
+Starting pipeline against cartograph.example...
+2026-07-08 09:18:22,372 - [INFO] - Starting execution of module: dns
+2026-07-08 09:18:22,372 - [INFO] - [*] Resolving DNS records for: cartograph.example
+2026-07-08 09:18:22,448 - [INFO] - [+] Found A record: 127.40.0.10
+2026-07-08 09:18:22,449 - [INFO] - [+] Found AAAA record: ::1
+2026-07-08 09:18:22,451 - [INFO] - [+] Found MX record: 10 mail.cartograph.example.
+2026-07-08 09:18:22,452 - [INFO] - [+] Found TXT record: v=spf1 include:_spf.cartograph.example -all
+2026-07-08 09:18:22,453 - [INFO] - [+] Found NS record: ns1.cartograph.example.
+2026-07-08 09:18:22,454 - [INFO] - [+] Found SOA record: ns1.cartograph.example. hostmaster.cartograph.example. 2026040101 3600 1800 1209600 3600
+2026-07-08 09:18:22,455 - [INFO] - [+] Found CAA record: 0 issue "letsencrypt.org
+2026-07-08 09:18:22,456 - [INFO] - [+] Found DMARC record: v=DMARC1; p=none; rua=mailto:dmarc@cartograph.example
+2026-07-08 09:18:22,457 - [INFO] - [+] Found SRV record for _sip._tcp.cartograph.example: 10 5 5060 sip.cartograph.example.
+2026-07-08 09:18:22,458 - [INFO] - [+] Found SRV record for _autodiscover._tcp.cartograph.example: 10 5 443 portal.cartograph.example.
+2026-07-08 09:18:22,460 - [INFO] - Successfully finished module: dns
+2026-07-08 09:18:22,460 - [INFO] - Starting execution of module: subdomain
+[WILDCARD_FLAG] no-wildcard
+[WILDCARD_FLAG] no-wildcard
+[WILDCARD_FLAG] no-wildcard
+[WILDCARD_FLAG] 127.40.0.70
+[INTERNAL_FLAG] admin.cartograph.example
+[INTERNAL_FLAG] internal-svc.cartograph.example
+[WILDCARD_FLAG] no-wildcard
+2026-07-08 09:18:24,252 - [INFO] - Successfully finished module: subdomain
+2026-07-08 09:18:24,252 - [INFO] - Starting execution of module: portscan
+2026-07-08 09:24:59,750 - [INFO] - Successfully finished module: portscan
+2026-07-08 09:24:59,750 - [INFO] - Starting execution of module: http
+[*] http://mail.cartograph.example - Server: nginx/1.18.0
+[+] Found disclosure endpoint at http://mail.cartograph.example/robots.txt
+[+] Found disclosure endpoint at http://mail.cartograph.example/.well-known/security.txt
+[*] http://sip.cartograph.example - Server: nginx/1.18.0
+[*] http://api.cartograph.example - Server: nginx/1.18.0
+[*] http://internal-svc.cartograph.example - Server: nginx/1.18.0
+[+] Found disclosure endpoint at http://internal-svc.cartograph.example/robots.txt
+[+] Found disclosure endpoint at http://internal-svc.cartograph.example/.well-known/security.txt
+[*] http://portal.cartograph.example - Server: nginx/1.18.0
+[SERVER_FLAG] nginx/1.18.0
+[*] http://portal.cartograph.example - Framework: Django/3.2.18
+[FRAMEWORK_FLAG] Django/3.2.18
+[*] http://cartograph.example - Server: nginx/1.18.0
+[+] Found disclosure endpoint at http://cartograph.example/robots.txt
+[+] Found disclosure endpoint at http://cartograph.example/.well-known/security.txt
+2026-07-08 09:25:07,843 - [INFO] - Successfully finished module: http
+Pipeline finished.

@@ -1,0 +1,15 @@
+# Confidence table
+| Task | Finding | Confidence | Evidence |
+| 1 | otono.example nginx/1.18.0 | certain | Server header read directly |
+| 1 | portal Django/4.2.11 | certain | generator meta tag read directly |
+| 5 | legacy Server nginx/1.25.3 is spoofed | probable | ServerSignature + ETag + DOCTYPE converge |
+| 5 | actual Apache/2.2.15 | probable | 404 ServerSignature OS token |
+| 7 | forgotten.otono.example legacy svc | probable | old JS reference + DNS + live response |
+| 8 | Ruby on Rails / Ruby | probable | _session_id + X-Runtime + Routing Error |
+| 9  | MySQL | certain | Mysql2::Error 1054 (42S22) |
+| 9  | load-balanced | probable | X-Served-By alternates node-a/node-b |
+
+False-positive analysis:
+During the initial scans, a stale X-Powered-By: PHP/7.4.3 header was discovered. However, further testing reveals that requests for .php return 404 and no PHPSESSID cookie is ever set. The environment is actually just nginx/1.18.0 serving static HTML. Because there is no PHP actually present in this layer, it is excluded from the report.
+
+False positive: php
