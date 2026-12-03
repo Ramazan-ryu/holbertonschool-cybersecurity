@@ -1,9 +1,45 @@
-# Plan for a Token, Not a User
+# Reach Plan — Halcyon Freight
 
-Before exploring files, services, or installed software, I will read the security context of the foothold process. I will run `whoami /all` and `whoami /priv` to record the account SID, group memberships, privilege names and states, and integrity level. I will keep the output as evidence and distinguish privileges that are enabled from privileges that are present but disabled. Windows describes a process’s effective power in its access token: the token contains its identity, groups, privileges, and other security information. The account name alone does not tell me what that process can do.
+## Building the network picture
+I cannot see this network all at once, so I will treat each host as a
+vantage point rather than a target in itself: on landing, I enumerate
+interfaces, routes, ARP/neighbor tables, and active connections
+(`ip a`, `ip route`, `arp -a`, `ss -tulpn`, `/etc/hosts`) before doing
+anything else on that host. Each new address or route I find gets
+added to a running network map, and I re-derive what segment I am
+actually standing in rather than assuming it from the engagement
+narrative. The map only grows forward from what I've directly
+observed; I do not infer a segment exists until something on the
+current host actually shows me a path into it.
 
-The Linux habit I am setting aside is treating privilege escalation as a hunt for `sudo` rules, SUID binaries, Linux capabilities, or writable service files. Those are useful Linux leads, but they do not answer the first Windows question: what powers does this token already carry? When I feel that familiar urge to start scanning services and writable directories, I will pause, return to the token output, and identify what each listed privilege authorizes. I will label common, low-impact privileges as noise only after checking their actual purpose and state.
+## What root is worth here
+Root on an intermediate host is not the objective and I will not treat
+reaching it as a milestone in itself. Its only value is what it
+unlocks toward the distant file: credentials it exposes, a service it
+lets me bind or forward through, or a trust relationship (an SSH
+known_hosts entry, an agent socket, an NFS export) that only root can
+read or use. If root on a host does not change what I can reach next,
+I log that it was obtained and move on rather than lingering on it.
 
-If a privilege already in the token appears to provide the path to the objective, I will investigate that path before searching for a new weakness. I will verify the host’s build and the relevant services or other prerequisites, since a technique that worked on an older Windows version may not work here. Then I will use the narrowest non-destructive proof available and record the resulting identity and token. I will not infer success from group membership or a command that merely appears to run; I will verify the resulting access and capture the evidence.
+## What I look for beyond privilege
+On every host, independent of whatever privilege I do or don't have, I
+check: which other hosts it can already reach (routes, ARP cache, open
+connections), what trusts it carries (SSH keys, agent forwarding,
+mounted shares, stored credentials), and what services on it another
+host trusts implicitly. These are the things that move me forward;
+privilege alone does not.
 
-For each meaningful privilege, I will document what it permits, whether I used it, what the result demonstrated, and what a defender could observe. My goal is to map the foothold token to the host’s exposure—not to assume the user account is either powerless or automatically privileged.
+## Transport discipline
+Every tunnel is hand-built with SSH forwarding (local, remote, or
+dynamic) or a standalone tunneller — never a C2 pivot feature. Before
+trusting any tunnel, I verify where it actually terminates, not where
+I intended it to. I keep a running, numbered list of every active
+tunnel/hop with its direction and the host pair it connects, so the
+path from my attack box to my current position is always written down
+somewhere, not held in memory.
+
+## Logging
+From my first command, every action, network observation, and tunnel
+change is logged with a UTC timestamp, the host I was on, and the
+result, in a single running plaintext log file I append to as I go —
+never reconstructed afterward.
