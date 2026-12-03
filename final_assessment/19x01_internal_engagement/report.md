@@ -35,6 +35,7 @@ The test of this page: *a single weak administrator password let a low-level ins
 | DEN-05 | Plaintext archive passphrase in backup script | `\\DEN-DC-01\Backups$\backup_payroll.ps1` | Medium — 4.4 | Medium |
 | DEN-06 | Client PII protected only by the domain-admin boundary | `ClientRecords` DB, DEN-DC-01\SQLEXPRESS | Low — 2.7 (governance) | **High** |
 | DEN-07 | Broad information disclosure to any authenticated user | `Public$`, SYSVOL, directory reads on DEN-DC-01 | Low — 4.3 | Low |
+| DEN-08 | AD CS template `DenholmAuth` vulnerable to ESC1 (enrollee-supplied SAN + Client Auth, no approval) | Enterprise CA `denholm-DEN-DC-01-CA`, DEN-DC-01 | High — 9.9 *(template confirmed; not exploited)* | **High** |
 
 > A reader who stops here should leave with: **DEN-01 is the engagement.** DEN-02 is what made it free. DEN-03 is a second, independent road to the same place that we mapped but did not need to drive.
 
@@ -203,7 +204,8 @@ Each finding is self-contained. CVSS 3.1 vectors are stated with reasoning for a
 ### DEN-03 — Legacy delegation grants a non-admin a full path to domain control  *(High — exploitation unconfirmed in window)*
 
 - **CVSS 3.1:** `AV:N/AC:L/PR:L/UI:N/S:C/C:H/I:H/A:H` = **8.8 (High)** *as the weakness would score for a holder of the `h.reyes` credential.*
-- **Confirmation status — stated honestly:** the **ACLs are fully confirmed** (read directly from the directory and corroborated by BloodHound). The **traversal to Domain Admin via this chain was not executed**, because its entry precondition — the `h.reyes` password — was not obtained within the window (see §4 Phase 4). We report the misconfiguration as proven and the end-to-end exploitation as **unconfirmed**. What would settle it: obtaining `h.reyes` (or any `IT-Delegated` member / `Account Operators` principal) and performing the password-reset → RBCD step.
+- **Confirmation status — stated honestly:** the **ACLs are fully confirmed** (read from the directory, corroborated by BloodHound), and every component of the intended chain is **confirmed present in the environment** (verified post-compromise as Domain Admin): the entry credential source — a disabled service `DenholmReportSync` on DEN-WS-11 configured to log on as `denholm\h.reyes`, whose password is recoverable from the host's LSA secret `_SC_DenholmReportSync` by any local administrator/SYSTEM on that workstation — and the final link, the ESC1-vulnerable `DenholmAuth` template (see **DEN-08**). What was **not executed** is the traversal itself: we reached Domain Admin by the unrelated DEN-01 shortcut, so we did not harvest `h.reyes`, reset `svc-mgmt`, or fire ESC1/RBCD. The misconfiguration and every link are proven; the **end-to-end traversal is design-confirmed but not performed**. What would settle it operationally: local admin on DEN-WS-11 → read the `_SC_DenholmReportSync` LSA secret → `h.reyes` → add to `IT-Delegated` → control `svc-mgmt` → ESC1 (DEN-08) or RBCD → DA.
+- **Note on the intended foothold:** the designed route onto DEN-WS-11 for the local-admin step (interactive logon as `j.dwyer`, then a user-writable SYSTEM scheduled task / service) was **not available in this instance** — `j.dwyer` was refused RDP (0x5), WinRM, and SMB to the workstation (see §4 Phase 1). The LSA-secret harvest is therefore reachable here only *after* Domain Admin is already held by another means, which is how we confirmed it.
 - **Affected component:** object ACLs — `h.reyes` → `GenericAll` → `IT-Delegated` → `GenericAll` → `svc-mgmt` → `GenericWrite` → `DEN-DC-01$` (OU=Delegation).
 - **Weakness:** a help-desk-tier user effectively owns a service account that can write the domain controller's object — a second, independent road to the same total compromise as DEN-01, surviving any fix to DEN-01.
 - **Evidence:** control edges extracted from collected directory data (Appendix A, Fig. 4); `logon.bat` comment confirming the delegation is intentional-but-unreviewed ("legacy delegation — review pending").
@@ -248,6 +250,17 @@ Each finding is self-contained. CVSS 3.1 vectors are stated with reasoning for a
 - **Remediation:** restrict `Public$` contents and remove architecture/inventory documents from broadly-readable shares; minimise descriptive detail in AD object attributes.
 - **Retest:** as a normal user, confirm the inventory and federation files are no longer readable.
 
+### DEN-08 — AD CS certificate template `DenholmAuth` vulnerable to ESC1  *(High — template confirmed, not exploited)*
+
+- **CVSS 3.1:** `AV:N/AC:L/PR:L/UI:N/S:C/C:H/I:H/A:H` = **9.9 (High/Critical)** for a principal holding enrolment rights.
+- **Confirmation status:** the **template misconfiguration is confirmed** by direct read of the CA and template objects; **exploitation was not performed** (Domain Admin was already held via DEN-01, and we did not issue a certificate). The precondition — a reachable principal with enrolment rights (`svc-mgmt`, via DEN-03) — is by design; we did not independently enumerate the template's enrolment ACL and do not claim to have.
+- **Affected component:** Enterprise CA `denholm-DEN-DC-01-CA` on DEN-DC-01; published template `DenholmAuth`.
+- **Weakness (the three ESC1 conditions, all present):** `msPKI-Certificate-Name-Flag = 1` → `CT_FLAG_ENROLLEE_SUPPLIES_SUBJECT` (the requester chooses the identity in the SAN); `pKIExtendedKeyUsage` includes **Client Authentication** `1.3.6.1.5.5.7.3.2` (the certificate can log on); `msPKI-Enrollment-Flag = 41` (0x29) → `CT_FLAG_PEND_ALL_REQUESTS` (0x2) is **not** set, so **no manager approval** is required.
+- **Evidence (Fig. 9):** CA `certificateTemplates: DenholmAuth`; template attributes `msPKI-Certificate-Name-Flag: 1`, `pKIExtendedKeyUsage: 1.3.6.1.5.5.7.3.2`, `msPKI-Enrollment-Flag: 41`.
+- **Impact for Denholm:** any principal able to enrol can request a certificate naming a Domain Admin in the SAN and authenticate with it (PKINIT) → domain control. This is the final, independent link of the DEN-03 chain and would also survive a fix to DEN-01.
+- **Remediation:** remove `ENROLLEE_SUPPLIES_SUBJECT` from `DenholmAuth` (or require manager approval), scope enrolment to only the roles that need it, and enable the CA hardening in Microsoft's AD CS guidance (e.g. `StrongCertificateBindingEnforcement`).
+- **Retest:** as a non-privileged enrollee, request `DenholmAuth` with an arbitrary SAN — the CA must refuse the supplied subject or pend for approval; confirm no Client-Auth certificate can be issued for a Domain Admin by a non-admin.
+
 ---
 
 ## 6. The attack chain
@@ -264,7 +277,7 @@ The findings are a list; this is the argument.
 
 **The single remediation that breaks this chain earliest:** *set a strong, unique password on the `Administrator` account (DEN-01).* Applied on its own, it stops step 5, and with it steps 6–7 — the entire path we actually used — before it begins.
 
-**Honest caveat on that sentence.** That one fix breaks *this* chain, but **not** DEN-03, which reaches the same destination by a different road and is untouched by any password change. If Denholm wants one change that addresses *both* roads, it is structural: **adopt tiered administration** so that neither a sprayed built-in admin nor a help-desk identity can ever reach a Tier-0 object. That is more expensive and belongs in §8 — but the client should not mistake "fixed DEN-01" for "closed the domain".
+**Honest caveat on that sentence.** That one fix breaks *this* chain, but **not** DEN-03, which reaches the same destination by a different road and is untouched by any password change. If Denholm wants one change that addresses *both* roads, it is structural: **adopt tiered administration** so that neither a sprayed built-in admin nor a help-desk identity can ever reach a Tier-0 object. That is more expensive and belongs in §9 — but the client should not mistake "fixed DEN-01" for "closed the domain". For the intended chain specifically, the earliest single break is **removing `h.reyes`'s control of `IT-Delegated`** (collapses it at link 1); remediating the **`DenholmAuth` template (DEN-08)** closes its most direct final link.
 
 ---
 
@@ -295,6 +308,17 @@ The blast radius of the demonstrated compromise is, in practical terms, **the wh
 - **The SQL read of client records (DEN-06)** produced **no audit record**, because `ClientRecords` has no SQL Server audit configured. Denholm cannot currently tell that its client database was queried.
 
 **What the client does not have that would have caught us:** a failed-logon/spray alert; privileged-logon-anomaly detection; SQL query auditing on the client database; and directory-reconnaissance detection. The spray alone, if alerted, would have surfaced the engagement within its first minute.
+
+**The intended chain's detection surface (DEN-03 / DEN-08), had it been walked.** This path is noisier than ours in places and quieter in others, and it is worth stating because it is the route the environment was built around:
+
+- **Local privilege escalation on DEN-WS-11** would surface as a **world-writable path executed by SYSTEM** (a `Users`-writable script under `C:\ProgramData\Denholm` run by a SYSTEM scheduled task) and/or a **service binary replaced** under a `Users`-writable service path — both high-signal if file-integrity or process-creation (4688, with command line) auditing is on.
+- **Reading the LSA secret** (`_SC_DenholmReportSync` → `h.reyes`) is a classic credential-theft signal that EDR flags on `lsass`/SAM/LSA access; with no EDR on the workstation it is silent.
+- **The ESC1 certificate request for a privileged SAN** is **high-signal in the right logs**: AD CS issuance events (Event ID **4886/4887** on the CA), the Kerberos **4768/4769** that follow, and a **4624 logon backed by a certificate**. A SOC watching certificate issuance would catch it; the mapping from "a certificate was issued" to "a Domain Admin logon happened" is exactly the correlation most environments miss.
+- **The RBCD alternative** is a **change to the DEN-DC-01 computer object's security descriptor** (`msDS-AllowedToActOnBehalfOfOtherIdentity`) — a directory write to a Tier-0 object.
+
+**What Denholm specifically lacks to catch the quieter of these steps:**
+- **Certificate-based logon monitoring / AD CS auditing.** The CA's issuance log (4886/4887) is not being collected or alerted, and there is no correlation of certificate issuance to subsequent PKINIT logons. An attacker can mint a Domain-Admin logon certificate and use it without anyone seeing the link. Deploying AD CS audit, and Defender for Identity's ESC1/PKINIT detections, closes this.
+- **Delegation- and DACL-change monitoring on Tier-0 objects.** There is no auditing on writes to `msDS-AllowedToActOnBehalfOfOtherIdentity` or to the DACLs of the DC computer object and the `OU=Delegation` principals. The RBCD edit, and the earlier `IT-Delegated`/`svc-mgmt` control steps, would each be a single directory write that currently generates no alert. SACL-based change auditing on Tier-0 objects, alerted, closes this.
 
 ---
 
@@ -330,6 +354,8 @@ Ordered by risk removed vs. effort, not by discovery order.
 
 The headline residual risk: fixing DEN-01 removes the path we walked, but DEN-03 remains a live, independent route to the same total compromise until the structural work in §9 is done.
 
+- **On the two paths' confirmation levels:** DEN-01 is demonstrated end-to-end (we used it). DEN-03/DEN-08 are *design-confirmed* — every component was verified present in the environment as Domain Admin — but were **not traversed**, because the intended foothold (interactive `j.dwyer` logon to DEN-WS-11 for the local-admin step) was not available in this instance and we reached Domain Admin by the DEN-01 shortcut first. "Not traversed" is not "not exploitable": the components are all there.
+
 ---
 
 ## Appendix A — Evidence index
@@ -344,6 +370,7 @@ All evidence is from the assessment instance, 2026-12-03.
 - **Fig. 6 — DEN-05.** `backup_payroll.ps1` → `$ArchivePassphrase = 'D3nh0lm-Payroll-Archive-2025!'`, source `\\DEN-DC-01\HR$\exports\Payroll_Export_2025Q4.csv`.
 - **Fig. 7 — DEN-02.** Domain policy: `Account Lockout Threshold: None`; `h.reyes` `badPwdCount: 281`.
 - **Fig. 8 — DEN-04.** Captured `svc-sql` TGS-REP (`$krb5tgs$23$*svc-sql$DENHOLM.LOCAL$…`), uncracked.
+- **Fig. 9 — DEN-08.** `DenholmAuth` template: `msPKI-Certificate-Name-Flag: 1`, `pKIExtendedKeyUsage: 1.3.6.1.5.5.7.3.2` (Client Auth), `msPKI-Enrollment-Flag: 41` (no manager approval); CA `denholm-DEN-DC-01-CA`. Also DEN-WS-11 service `DenholmReportSync` → `SERVICE_START_NAME: denholm\h.reyes` (source of the `h.reyes` LSA secret in DEN-03).
 
 **Dead / inflated-claim guard:** `j.dwyer` — live to DEN-DC-01 (SMB/LDAP) only, **dead** for interactive access to DEN-WS-11. `svc-sql` hash — **dead** (not cracked). Corporate-pattern guesses — **dead** for all accounts except the issued one. These are recorded so no credential in this report is read as more live than it is.
 
